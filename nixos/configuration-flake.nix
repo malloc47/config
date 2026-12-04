@@ -13,7 +13,10 @@
 
   virtualisation.vmware.guest.enable = lib.mkIf (config.settings.vm) true;
 
-  nix.settings.experimental-features = "nix-command flakes";
+  nix.settings.experimental-features = [
+    "nix-command"
+    "flakes"
+  ];
 
   nixpkgs.config = {
     allowUnfree = true;
@@ -58,9 +61,7 @@
 
   programs.zsh.enable = true;
 
-  services.journald.extraConfig = ''
-    SystemMaxUse=2G
-  '';
+  services.journald.settings.Journal.SystemMaxUse = "2G";
 
   users.users.root.openssh.authorizedKeys.keys = [
     (builtins.readFile (

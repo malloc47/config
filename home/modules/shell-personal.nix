@@ -139,7 +139,7 @@ in
       shellAliases = {
         "ll" = "ls -al";
       };
-      plugins = pkgs.lib.mkIf (!stdenv.isDarwin) [
+      plugins = pkgs.lib.mkIf (!stdenv.hostPlatform.isDarwin) [
         {
           name = "zsh-nix-shell";
           file = "nix-shell.plugin.zsh";

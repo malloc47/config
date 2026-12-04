@@ -22,7 +22,7 @@ const LAST_CALL = "pi-personal:lastCall";
 const LAST_RESULT = "pi-personal:lastResult";
 
 /** Lines without the blank ones a tool's renderer may start with. */
-function trimStart(lines: string[]): string[] {
+function trimStart(lines: readonly string[]): readonly string[] {
   let start = 0;
   while (start < lines.length && visibleWidth(lines[start].replace(/\s+/g, "")) === 0) start++;
   return start === 0 ? lines : lines.slice(start);
@@ -63,7 +63,7 @@ class Capped implements Component {
     this.hint = hint;
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const lines = trimStart(this.inner.render(width));
     if (lines.length <= this.max) return lines;
     return [...lines.slice(0, this.max), truncateToWidth(this.hint(lines.length - this.max), width)];

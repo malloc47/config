@@ -224,10 +224,10 @@ with pkgs.lib;
 
     programs.rofi = {
       enable = true;
-      font =
-        config.settings.fontName + " " + (head (splitString "." (toString config.settings.fontSize)));
-      terminal = "${pkgs.ghostty}/bin/ghostty";
-      extraConfig = {
+      settings = {
+        font =
+          config.settings.fontName + " " + (head (splitString "." (toString config.settings.fontSize)));
+        terminal = "${pkgs.ghostty}/bin/ghostty";
         # Makes rofi default to using the monitor DPI
         dpi = 0;
       };

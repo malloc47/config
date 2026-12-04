@@ -10,8 +10,8 @@ let
   # Ghostty modifier names after key-remap.  On macOS the remap swaps
   # Command↔Option so "alt" = physical Command and "super" = physical
   # Option.  On Linux no remap is active; names match physical keys.
-  cmd = if stdenv.isDarwin then "alt" else "super";
-  opt = if stdenv.isDarwin then "super" else "alt";
+  cmd = if stdenv.hostPlatform.isDarwin then "alt" else "super";
+  opt = if stdenv.hostPlatform.isDarwin then "super" else "alt";
 in
 {
   imports = [
@@ -33,7 +33,7 @@ in
       # nixpkgs ghostty requires wayland and doesn't build on darwin;
       # set package = null so the module manages config without installing.
       # macOS gets the binary via the Homebrew cask (see darwin/homebrew.nix).
-      package = lib.mkIf stdenv.isDarwin null;
+      package = lib.mkIf stdenv.hostPlatform.isDarwin null;
       # Dual solarized themes: Ghostty auto-switches based on OS dark mode
       # (macOS appearance / Linux XDG portal).  Palette mapping mirrors
       # Stylix's own modules/ghostty/hm.nix.
@@ -95,7 +95,7 @@ in
         cursor-style = "block";
         cursor-style-blink = false;
         shell-integration-features = "no-cursor";
-        window-decoration = if (stdenv.isDarwin) then "auto" else "none";
+        window-decoration = if (stdenv.hostPlatform.isDarwin) then "auto" else "none";
         window-theme = "system";
         quit-after-last-window-closed = true;
         scrollback-limit = 100000;
@@ -110,7 +110,7 @@ in
         # matches GUI Emacs, where mac-command-modifier = 'meta
         # (Command = M-) and mac-option-modifier = nil (Option = s-).
         # On Linux, Alt is already Meta — no remap needed.
-        key-remap = lib.mkIf stdenv.isDarwin [
+        key-remap = lib.mkIf stdenv.hostPlatform.isDarwin [
           "super=alt"
           "alt=super"
         ];
@@ -248,7 +248,7 @@ in
           "ctrl+,=unbind"
           "ctrl+shift+,=unbind"
         ]
-        ++ lib.optionals stdenv.isDarwin [
+        ++ lib.optionals stdenv.hostPlatform.isDarwin [
           # macOS-only defaults: all use literal `super` (= physical Cmd).
           # Window / surface / tab close + create + quit:
           "super+w=unbind"
@@ -287,7 +287,7 @@ in
           "super+,=unbind"
           "super+shift+,=unbind"
         ]
-        ++ lib.optionals stdenv.isLinux [
+        ++ lib.optionals stdenv.hostPlatform.isLinux [
           # Linux defaults (mostly ctrl+shift; alt+digit for tabs):
           "ctrl+shift+w=unbind"
           "ctrl+shift+n=unbind"
@@ -325,7 +325,7 @@ in
         # Ghostty uses last-value-wins for duplicate keys, so this overrides Stylix's
         # scaled value without touching the global settings.fontSize.
       }
-      // lib.optionalAttrs stdenv.isDarwin {
+      // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
         font-size = builtins.floor config.settings.fontSize;
       };
     };

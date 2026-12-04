@@ -159,7 +159,16 @@ system-manager.url = "github:numtide/system-manager/release-26.05";
 ```
 
 (`system-manager` was pinned to `release-26.05` in `e92e937` after a `nix flake
-update` on 2026-09-23 pulled in a `main`-branch revision that required 26.11.)
+update` on 2026-09-23 pulled in a `main`-branch revision that required 26.11.
+At the 26.11 upgrade it had no `release-26.11` branch yet, so it tracks `main`
+(nixos-unstable) until one is cut.)
+
+`majordomo` is fetched from `git.drwholdings.com`, which only the work machines
+can reach. Elsewhere, update every other input by name:
+
+```sh
+nix flake update $(jq -r '.nodes.root.inputs | keys[]' flake.lock | grep -vx majordomo)
+```
 
 ### 3b. Relock, pointing `config` at the new `master` HEAD
 
@@ -281,12 +290,17 @@ After all hosts have been deployed and are stable:
 
 ---
 
-## Known advisories heading into 26.11
+## Breakage seen at 26.11
 
-These were noted during the 26.05 upgrade as things that will change at 26.11:
-
-- `boot.zfs.forceImportRoot = false` becomes the default — no manual action
-  needed, the explicit `false` in `vm-iso` can be removed (see `65b5937`).
+- **x86_64-darwin dropped** from nixpkgs: remove it from `supportedSystems`,
+  or `nix flake check --all-systems` fails on the nixpkgs deprecation throw.
+- **git-hooks** removed the `nixfmt-rfc-style` hook: use `hooks.nixfmt`.
+- **`services.esphome`** runs the ESPHome Device Builder itself;
+  `services.esphome.package` is now the builder, not `esphome` (lab-config).
+- **`programs.command-not-found.dbPath`** became a `path`: forcing
+  `enable = true` with flake-sourced nixpkgs (no `programs.sqlite`) fails.
+- **pi** (llm-agents) changes its extension types between releases; build
+  `checks.<system>.pi-personal` after any llm-agents bump.
 
 ---
 
@@ -302,6 +316,7 @@ Versions not listed were skipped entirely (19.09, 23.05, 24.11).
 
 | Version | Date applied | Primary commit | Notes |
 |---------|-------------|----------------|-------|
+| **26.11** | 2026-12-03 | see `git log --grep='Upgrade to NixOS 26.11'` | `work-config` and `lab-config` counterparts share the subject line. lab-config dropped its unstable ESPHome/HA/headscale overrides. |
 | **26.05** | 2026-08-09 | `63d28aa` | First Claude-assisted upgrade. `65b5937` silenced a ZFS advisory same day. `work-config` counterpart: `9302885`. |
 | **25.11** | 2026-02-03 | `065ff2a` | Upgrade was folded into a darwin-focused commit ("Update darwin to 25.11"); `74a28df` (same day) was the follow-up cleanup. No dedicated `work-config` counterpart at the time. |
 | **25.05** | 2025-06-13 | `8e7b218` | Darwin side first. Non-flake NixOS channel upgraded in `7f829b5` (2025-07-11). The VM sub-flake was folded into the root hierarchy at 25.05 in `37a445e` (2025-07-06), marking the start of the current flake structure. |

@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.programs.dev-toolchain;
-  inherit (pkgs.stdenv) isLinux;
+  inherit (pkgs.stdenv.hostPlatform) isLinux;
 in
 {
   imports = [
@@ -78,7 +78,7 @@ in
       ++ lib.optionals (lib.elem pkgs.stdenv.hostPlatform.system pkgs.claude-history.meta.platforms) [
         claude-history
       ]
-      ++ lib.optionals pkgs.stdenv.isDarwin [
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
         clipaste
       ];
 

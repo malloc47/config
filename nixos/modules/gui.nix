@@ -23,6 +23,7 @@
     home-manager.users.${config.settings.username} = {
       xresources.properties."Xft.dpi" = config.settings.dpi;
       home.pointerCursor = {
+        enable = true;
         size = 64;
         package = pkgs.vanilla-dmz;
         name = "Vanilla-DMZ";

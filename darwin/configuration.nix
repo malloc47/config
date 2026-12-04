@@ -6,7 +6,7 @@
 }:
 
 let
-  # nixpkgs 26.05's roboto-mono installs the family three times (static OTF,
+  # nixpkgs' roboto-mono (since 26.05) installs the family three times (static OTF,
   # static TTF, and variable fonts), so a lookup by family name has several
   # candidates per style and terminals can resolve a lighter face than
   # intended. 25.11 shipped only the static TTFs; install just those.
@@ -50,7 +50,10 @@ in
     roboto-slab
   ];
 
-  nix.settings.experimental-features = "nix-command flakes";
+  nix.settings.experimental-features = [
+    "nix-command"
+    "flakes"
+  ];
 
   nixpkgs.config = {
     allowUnfree = true;

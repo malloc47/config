@@ -19,7 +19,7 @@ rustPlatform.buildRustPackage rec {
 
   cargoHash = "sha256-mUvW3FXNZj3OeXuaZgMZpRnmQ52E7TcLiypemt1T3p4=";
 
-  buildInputs = lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
+  buildInputs = lib.optionals stdenv.hostPlatform.isDarwin [ apple-sdk_15 ];
 
   meta = {
     description = "Fix macOS and Windows screenshot paste in terminal AI tools";

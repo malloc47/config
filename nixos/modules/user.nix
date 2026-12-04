@@ -16,7 +16,8 @@ in
     users.users.${config.settings.username} = (
       {
         createHome = true;
-        home = "/" + (if (stdenv.isDarwin) then "Users" else "home") + "/" + config.settings.username;
+        home =
+          "/" + (if (stdenv.hostPlatform.isDarwin) then "Users" else "home") + "/" + config.settings.username;
         description = "Jarrell Waggoner";
         openssh.authorizedKeys.keys = [
           (builtins.readFile (
@@ -25,7 +26,7 @@ in
         ];
         shell = pkgs.zsh;
       }
-      // lib.optionalAttrs (!stdenv.isDarwin) {
+      // lib.optionalAttrs (!stdenv.hostPlatform.isDarwin) {
         uid = 1000;
         isNormalUser = true;
         extraGroups = config.settings.extraGroups;
@@ -35,6 +36,7 @@ in
     settings.extraGroups = [ "wheel" ];
     nix.settings.trusted-users = [ "@wheel" ];
 
-    security.sudo = { } // lib.optionalAttrs (!stdenv.isDarwin) { wheelNeedsPassword = false; };
+    security.sudo =
+      { } // lib.optionalAttrs (!stdenv.hostPlatform.isDarwin) { wheelNeedsPassword = false; };
   };
 }

@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
 
     # Unused here; pinned for lab-config, whose nixos-hardware follows it.
@@ -12,7 +12,7 @@
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -24,7 +24,7 @@
 
     # For MacOS
     nix-darwin = {
-      url = "github:LnL7/nix-darwin/nix-darwin-26.05";
+      url = "github:LnL7/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -53,7 +53,7 @@
     };
 
     stylix = {
-      url = "github:danth/stylix/release-26.05";
+      url = "github:danth/stylix/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -93,7 +93,6 @@
       supportedSystems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
@@ -136,7 +135,7 @@
             { settings.sshKeys = "${personal}/ssh"; }
             {
               networking.hostName = "salome";
-              system.stateVersion = "26.05";
+              system.stateVersion = "26.11";
             }
             (
               { config, ... }:
@@ -184,9 +183,6 @@
             (
               { config, ... }:
               {
-                # The installer boots from squashfs, not a ZFS root, so adopt the
-                # 26.11 default explicitly to silence the forceImportRoot advisory.
-                boot.zfs.forceImportRoot = false;
                 # Enable guest tools so that we can extract the IP address from the guest
                 virtualisation.vmware.guest.enable = true;
                 users.users.root.openssh.authorizedKeys.keys = [
@@ -328,7 +324,7 @@
           pre-commit-check = git-hooks.lib.${system}.run {
             src = ./.;
             hooks = {
-              nixfmt-rfc-style.enable = true;
+              nixfmt.enable = true;
             };
           };
         }

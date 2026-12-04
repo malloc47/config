@@ -14,7 +14,7 @@ let
   # On macOS (Homebrew install) the terminfo lives inside the .app bundle.
   # On Linux the ghostty package puts it in $out/share/terminfo.
   ghosttyTerminfo =
-    if stdenv.isDarwin then
+    if stdenv.hostPlatform.isDarwin then
       "/Applications/Ghostty.app/Contents/Resources/terminfo"
     else
       "${pkgs.ghostty}/share/terminfo";
