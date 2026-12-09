@@ -67,6 +67,17 @@ in
     (_final: _prev: {
       ruby_4_0 = pkgs-unstable.ruby_4_0;
     })
+    # macFUSE 5's headers (macfuse-stubs 5.x, since nixpkgs 26.11) enable
+    # Darwin extensions by default, which change the getattr, readdir, and
+    # statfs callback signatures. exfat 1.4.0 targets the portable libfuse3
+    # API, so build it with the extensions off.
+    (_final: prev: {
+      exfat = prev.exfat.overrideAttrs (old: {
+        env = (old.env or { }) // {
+          NIX_CFLAGS_COMPILE = "-DFUSE_DARWIN_ENABLE_EXTENSIONS=0";
+        };
+      });
+    })
   ];
 
   # services.karabiner-elements.enable = true;
