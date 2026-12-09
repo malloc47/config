@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'version-control)
 
 (use-package magit

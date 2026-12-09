@@ -32,6 +32,7 @@ in
     home.file."fonts.el" = with pkgs.lib; {
       target = ".emacs.d/config/fonts.el";
       text = ''
+        ;;; -*- lexical-binding: t; -*-
         (provide 'fonts)
         (set-frame-font "${config.settings.fontName}-${head (splitString "." (toString config.settings.fontSize))}")
         (setq default-frame-alist '((font . "${config.settings.fontName}-${head (splitString "." (toString config.settings.fontSize))}")))
@@ -90,6 +91,7 @@ in
           '';
         in
         ''
+          ;;; -*- lexical-binding: t; -*-
           (provide 'stylix-theme)
           (require 'base16-theme)
 

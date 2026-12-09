@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'typescript)
 
 (use-package tide

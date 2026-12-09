@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'terminal)
 
 ;; Kitty Keyboard Protocol support

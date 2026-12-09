@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'lisp)
 
 (defun enable-show-paren-mode ()

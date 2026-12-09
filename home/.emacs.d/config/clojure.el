@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'clojure)
 
 (use-package paredit

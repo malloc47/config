@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'keys)
 
 (use-package windmove

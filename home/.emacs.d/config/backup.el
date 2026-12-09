@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'backup)
 (setq
  backup-by-copying t

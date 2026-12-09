@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'package-manager)
 
 (require 'package)

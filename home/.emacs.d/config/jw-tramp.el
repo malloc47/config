@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'jw-tramp)
 
 ;; tramp-rpc (/rpc:host:/path) is installed by Nix from the same release as

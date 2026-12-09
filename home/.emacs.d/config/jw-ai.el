@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'jw-ai)
 
 (use-package gptel

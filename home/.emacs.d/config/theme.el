@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'theme)
 
 ;; turn off window decorations

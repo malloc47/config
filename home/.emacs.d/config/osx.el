@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'osx)
 
 (use-package exec-path-from-shell

@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'org-custom)
 
 (require 'subr-x)
@@ -16,7 +17,7 @@
   (require 'ox-slack)
   ;; It's pointless to export my internal links to org files, so only
   ;; export contents of links
-  (defun jw-org-slack-link-remove-internal (link contents info)
+  (defun jw-org-slack-link-remove-internal (link contents _info)
     (when (equal "id" (org-element-property :type link)) contents))
   ;; https://github.com/titaniumbones/ox-slack/pull/9/files
   (defun jw-org-slack-link-fix-output (link-string)

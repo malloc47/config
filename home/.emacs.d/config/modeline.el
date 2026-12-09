@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'modeline)
 
 (use-package doom-modeline

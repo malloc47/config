@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'scala)
 
 (use-package lsp-mode

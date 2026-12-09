@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'elisp)
 
 (use-package elisp-mode

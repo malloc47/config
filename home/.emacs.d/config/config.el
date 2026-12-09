@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'config)
 
 (use-package smooth-scrolling

@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'python-lang)
 
 (use-package company :ensure t)

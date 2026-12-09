@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t; -*-
 (provide 'java-lang)
 
 (use-package lsp-mode
