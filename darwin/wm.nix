@@ -6,7 +6,21 @@
 }:
 let
   mod = "alt";
-  pkgs-aerospace = pkgs-unstable.aerospace;
+  # AeroSpace from github.com/malloc47/AeroSpace (branch jw/v0.21.3-Beta):
+  # the upstream release plus fixes for the focus race after closing a
+  # window (nikitabobko/AeroSpace#1097), which isn't fixed upstream yet.
+  # The fork's CI builds the zip with upstream's release script, so only
+  # the version and src change. Each fork release is signed to run
+  # locally, so its Accessibility permission has to be granted again.
+  pkgs-aerospace = pkgs-unstable.aerospace.overrideAttrs (
+    finalAttrs: _old: {
+      version = "0.21.3-Beta-jw.1";
+      src = pkgs.fetchzip {
+        url = "https://github.com/malloc47/AeroSpace/releases/download/v${finalAttrs.version}/AeroSpace-v${finalAttrs.version}.zip";
+        hash = "sha256-34saGFyvhy8LgB+Tv8F+whwTmmPM8LAlZjaO6NPxnX0=";
+      };
+    }
+  );
 in
 with pkgs.lib;
 {
