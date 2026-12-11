@@ -17,6 +17,9 @@ Karakeep's browser extension built from the same source as nixpkgs'
   ticks are kept per tab across windows, saved together, closed in their own
   windows), and "Open in a tab" to pop the page out into a full, wider tab
   that follows tabs opening and closing.
+- `0005`: a search box on that page filtering tabs by title or URL (every
+  word must match), in the chosen window or, with "All windows" (remembered),
+  every window under headings; All/None act on the matches.
 
 Installed by `home/modules/karakeep-extension.nix` to
 `~/.local/share/karakeep-extension`: load it once in `chrome://extensions`

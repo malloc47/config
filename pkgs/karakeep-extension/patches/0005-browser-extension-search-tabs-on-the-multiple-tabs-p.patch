@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jarrell Waggoner <malloc47@gmail.com>
+Date: Fri, 11 Dec 2026 14:41:49 -0500
+Subject: [PATCH] browser-extension: search tabs on the multiple-tabs page, in
+ one or all windows
+
+---
+ .../src/MultipleTabsPage.tsx                  | 126 ++++++++++++++----
+ apps/browser-extension/src/utils/settings.ts  |   3 +
+ 2 files changed, 101 insertions(+), 28 deletions(-)
+
+diff --git a/apps/browser-extension/src/MultipleTabsPage.tsx b/apps/browser-extension/src/MultipleTabsPage.tsx
+index 788340e..959b0ac 100644
+--- a/apps/browser-extension/src/MultipleTabsPage.tsx
++++ b/apps/browser-extension/src/MultipleTabsPage.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useState } from "react";
+ import { useQueryClient } from "@tanstack/react-query";
+-import { CircleCheck, ExternalLink, Globe, X } from "lucide-react";
++import { CircleCheck, ExternalLink, Globe, Search, X } from "lucide-react";
+ import {
+   Navigate,
+   useLocation,
+@@ -14,6 +14,7 @@ import { ErrorCallout } from "./components/ErrorCallout";
+ import { HeaderIconButton, PopupHeader } from "./components/PopupHeader";
+ import { ListPicker, TagPicker } from "./components/SelectionPickers";
+ import { Button } from "./components/ui/button";
++import { Input } from "./components/ui/input";
+ import { Switch } from "./components/ui/switch";
+ import Spinner from "./Spinner";
+ import { cn } from "./utils/css";
+@@ -109,6 +110,7 @@ export default function MultipleTabsPage() {
+   const [groups, setGroups] = useState<chrome.tabGroups.TabGroup[]>([]);
+   const [savedGroups, setSavedGroups] = useState<ZBookmarkList[] | null>(null);
+   const [checked, setChecked] = useState<Set<number>>(new Set());
++  const [query, setQuery] = useState("");
+   const [listIds, setListIds] = useState<string[]>([]);
+   const [tagNames, setTagNames] = useState<string[]>([]);
+   const [progress, setProgress] = useState<string | null>(null);
+@@ -226,7 +228,29 @@ export default function MultipleTabsPage() {
+     .flatMap((w) => tabsOf(w))
+     .filter((t) => checked.has(t.id!));
+   const selectedWindows = new Set(selectedTabs.map((t) => t.windowId)).size;
+-  const viewSavable = tabs.filter((t) => savableUrl(t, wrapperHosts));
++  // The search matches tabs whose title or URL (as saved, i.e. unwrapped,
++  // or as shown) contains every word typed.
++  const words = query.toLowerCase().split(/\s+/).filter((w) => w);
++  const matches = (t: chrome.tabs.Tab) => {
++    const text = [t.title, t.url, savableUrl(t, wrapperHosts)]
++      .join(" ")
++      .toLowerCase();
++    return words.every((w) => text.includes(w));
++  };
++  const allWindows = settings.tabSearchAllWindows && windows.length > 1;
++  // The tabs listed: the chosen window's, or every window's under a heading,
++  // narrowed by the search.
++  const listed = (
++    allWindows
++      ? windows
++      : windows.filter((w) => w.id === viewWindowId)
++  ).flatMap((w) => {
++    const index = windows.indexOf(w);
++    const windowTabs = tabsOf(w).filter(matches);
++    return windowTabs.length > 0 ? [{ window: w, index, tabs: windowTabs }] : [];
++  });
++  const listedTabs = listed.flatMap((l) => l.tabs);
++  const viewSavable = listedTabs.filter((t) => savableUrl(t, wrapperHosts));
+ 
+   const windowLabel = (w: chrome.windows.Window, i: number) => {
+     const windowTabs = tabsOf(w);
+@@ -404,7 +428,39 @@ export default function MultipleTabsPage() {
+           )}
+ 
+           <Section title="Tabs">
+-            {windows.length > 1 && viewWindowId !== undefined && (
++            <div className="flex items-center gap-2">
++              <div className="relative min-w-0 flex-1">
++                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
++                <Input
++                  type="search"
++                  aria-label="Search tabs"
++                  placeholder={
++                    allWindows ? "Search tabs in all windows…" : "Search tabs…"
++                  }
++                  value={query}
++                  onChange={(e) => setQuery(e.target.value)}
++                  autoFocus
++                  className="h-8 pl-8"
++                />
++              </div>
++              {windows.length > 1 && (
++                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
++                  <input
++                    type="checkbox"
++                    className="size-3.5 accent-primary"
++                    checked={settings.tabSearchAllWindows}
++                    onChange={(e) =>
++                      setSettings((s) => ({
++                        ...s,
++                        tabSearchAllWindows: e.target.checked,
++                      }))
++                    }
++                  />
++                  All windows
++                </label>
++              )}
++            </div>
++            {!allWindows && windows.length > 1 && viewWindowId !== undefined && (
+               <select
+                 aria-label="Window"
+                 value={viewWindowId}
+@@ -446,31 +502,45 @@ export default function MultipleTabsPage() {
+                 inTab ? "max-h-[60vh]" : "max-h-56",
+               )}
+             >
+-              {tabs.map((tab) => {
+-                const savable = !!savableUrl(tab, wrapperHosts);
+-                return (
+-                  <label
+-                    key={tab.id}
+-                    className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
+-                  >
+-                    <input
+-                      type="checkbox"
+-                      className="size-4 shrink-0 accent-primary"
+-                      disabled={!savable || busy}
+-                      checked={!!tab.id && checked.has(tab.id)}
+-                      onChange={() => tab.id && toggleTab(tab.id)}
+-                    />
+-                    {tab.favIconUrl ? (
+-                      <img src={tab.favIconUrl} className="size-4 shrink-0" alt="" />
+-                    ) : (
+-                      <Globe className="size-4 shrink-0 text-muted-foreground" />
+-                    )}
+-                    <span className="min-w-0 truncate">
+-                      {tab.title || tab.url}
+-                    </span>
+-                  </label>
+-                );
+-              })}
++              {listed.length === 0 && (
++                <p className="px-3 py-2 text-sm text-muted-foreground">
++                  {words.length > 0 ? "No tabs match." : "No tabs."}
++                </p>
++              )}
++              {listed.map(({ window: w, index, tabs: windowTabs }) => (
++                <div key={w.id} className="flex flex-col">
++                  {allWindows && (
++                    <p className="sticky top-0 border-b bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">
++                      {windowLabel(w, index)}
++                    </p>
++                  )}
++                  {windowTabs.map((tab) => {
++                    const savable = !!savableUrl(tab, wrapperHosts);
++                    return (
++                      <label
++                        key={tab.id}
++                        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
++                      >
++                        <input
++                          type="checkbox"
++                          className="size-4 shrink-0 accent-primary"
++                          disabled={!savable || busy}
++                          checked={!!tab.id && checked.has(tab.id)}
++                          onChange={() => tab.id && toggleTab(tab.id)}
++                        />
++                        {tab.favIconUrl ? (
++                          <img src={tab.favIconUrl} className="size-4 shrink-0" alt="" />
++                        ) : (
++                          <Globe className="size-4 shrink-0 text-muted-foreground" />
++                        )}
++                        <span className="min-w-0 truncate">
++                          {tab.title || tab.url}
++                        </span>
++                      </label>
++                    );
++                  })}
++                </div>
++              ))}
+             </div>
+             <ListPicker value={listIds} onChange={setListIds} />
+             <TagPicker value={tagNames} onChange={setTagNames} />
+diff --git a/apps/browser-extension/src/utils/settings.ts b/apps/browser-extension/src/utils/settings.ts
+index e4b0340..34a692d 100644
+--- a/apps/browser-extension/src/utils/settings.ts
++++ b/apps/browser-extension/src/utils/settings.ts
+@@ -23,6 +23,8 @@ const zSettingsSchema = z.object({
+   // What saving a tab group again does to its list: "mirror" makes the list
+   // match the group, "add" only adds tabs, "snapshot" makes a new list.
+   tabGroupSaveMode: z.enum(["mirror", "add", "snapshot"]).default("mirror"),
++  // Whether the multiple-tabs page's tab search covers every window.
++  tabSearchAllWindows: z.boolean().default(false),
+ });
+ 
+ const DEFAULT_SETTINGS: Settings = {
+@@ -39,6 +41,7 @@ const DEFAULT_SETTINGS: Settings = {
+   linkWrapperHosts: DEFAULT_LINK_WRAPPER_HOSTS,
+   closeTabsAfterBulkSave: false,
+   tabGroupSaveMode: "mirror",
++  tabSearchAllWindows: false,
+ };
+ 
+ export type Settings = z.infer<typeof zSettingsSchema>;
