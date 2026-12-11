@@ -1,0 +1,1285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <x>
+Date: Fri, 11 Dec 2026 12:54:14 -0500
+Subject: [PATCH 2/2] browser-extension: save multiple tabs and tab groups
+
+---
+ apps/browser-extension/manifest.json          |   9 +-
+ .../src/BookmarkSavedPage.tsx                 |   2 +
+ .../src/MultipleTabsPage.tsx                  | 427 ++++++++++++++++++
+ apps/browser-extension/src/OptionsPage.tsx    |  23 +
+ apps/browser-extension/src/SavePage.tsx       |  23 +-
+ .../src/background/background.ts              |  18 +-
+ .../src/background/protocol.ts                |   4 +
+ .../src/components/MultipleTabsLink.tsx       |  15 +
+ .../src/components/SelectionPickers.tsx       | 224 +++++++++
+ apps/browser-extension/src/main.tsx           |   2 +
+ apps/browser-extension/src/utils/settings.ts  |   6 +
+ apps/browser-extension/src/utils/tabs.ts      | 335 ++++++++++++++
+ 12 files changed, 1084 insertions(+), 4 deletions(-)
+ create mode 100644 apps/browser-extension/src/MultipleTabsPage.tsx
+ create mode 100644 apps/browser-extension/src/components/MultipleTabsLink.tsx
+ create mode 100644 apps/browser-extension/src/components/SelectionPickers.tsx
+ create mode 100644 apps/browser-extension/src/utils/tabs.ts
+
+diff --git a/apps/browser-extension/manifest.json b/apps/browser-extension/manifest.json
+index a45add7..750c659 100644
+--- a/apps/browser-extension/manifest.json
++++ b/apps/browser-extension/manifest.json
+@@ -44,7 +44,14 @@
+   "content_security_policy": {
+     "extension_pages": "script-src 'self'; object-src 'self'"
+   },
+-  "permissions": ["storage", "tabs", "contextMenus", "activeTab", "scripting"],
++  "permissions": [
++    "storage",
++    "tabs",
++    "tabGroups",
++    "contextMenus",
++    "activeTab",
++    "scripting"
++  ],
+   "optional_host_permissions": ["<all_urls>"],
+   "content_scripts": [
+     {
+diff --git a/apps/browser-extension/src/BookmarkSavedPage.tsx b/apps/browser-extension/src/BookmarkSavedPage.tsx
+index 4ef0681..d32c6bc 100644
+--- a/apps/browser-extension/src/BookmarkSavedPage.tsx
++++ b/apps/browser-extension/src/BookmarkSavedPage.tsx
+@@ -12,6 +12,7 @@ import { getSourceUrl } from "@karakeep/shared/utils/bookmarkUtils";
+ import BookmarkLists from "./components/BookmarkLists";
+ import { ErrorCallout } from "./components/ErrorCallout";
+ import { ListsSelector } from "./components/ListsSelector";
++import { MultipleTabsLink } from "./components/MultipleTabsLink";
+ import { NoteEditor } from "./components/NoteEditor";
+ import TagList from "./components/TagList";
+ import { TagsSelector } from "./components/TagsSelector";
+@@ -155,6 +156,7 @@ export default function BookmarkSavedPage() {
+           <BookmarkLists bookmarkId={bookmarkId} />
+         </div>
+       </Section>
++      <MultipleTabsLink />
+     </div>
+   );
+ }
+diff --git a/apps/browser-extension/src/MultipleTabsPage.tsx b/apps/browser-extension/src/MultipleTabsPage.tsx
+new file mode 100644
+index 0000000..464f269
+--- /dev/null
++++ b/apps/browser-extension/src/MultipleTabsPage.tsx
+@@ -0,0 +1,427 @@
++import { useEffect, useState } from "react";
++import { useQueryClient } from "@tanstack/react-query";
++import { CircleCheck, Globe, X } from "lucide-react";
++import { Navigate, useLocation, useNavigate } from "react-router-dom";
++
++import type { ZBookmarkList } from "@karakeep/shared/types/lists";
++
++import { ErrorCallout } from "./components/ErrorCallout";
++import { HeaderIconButton, PopupHeader } from "./components/PopupHeader";
++import { ListPicker, TagPicker } from "./components/SelectionPickers";
++import { Button } from "./components/ui/button";
++import { Switch } from "./components/ui/switch";
++import Spinner from "./Spinner";
++import usePluginSettings from "./utils/settings";
++import {
++  groupColorOfList,
++  restoreTabGroup,
++  savableUrl,
++  savedGroupLists,
++  saveTabGroup,
++  saveTabs,
++  TAB_GROUPS_LIST_NAME,
++  TabSaveResult,
++} from "./utils/tabs";
++import { MessageType } from "./utils/type";
++
++// Chrome's tab group colors.
++const GROUP_COLOR_CSS: Record<string, string> = {
++  grey: "#5f6368",
++  blue: "#1a73e8",
++  red: "#d93025",
++  yellow: "#f9ab00",
++  green: "#188038",
++  pink: "#d01884",
++  purple: "#a142f4",
++  cyan: "#007b83",
++  orange: "#fa903e",
++};
++
++const SAVE_MODE_HINT = {
++  mirror: "Saving a group again makes its list match the group.",
++  add: "Saving a group again only adds its new tabs.",
++  snapshot: "Each save of a group makes a new dated list.",
++};
++
++function Section({
++  title,
++  children,
++}: {
++  title: string;
++  children: React.ReactNode;
++}) {
++  return (
++    <section className="flex flex-col gap-2">
++      <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
++        {title}
++      </h3>
++      {children}
++    </section>
++  );
++}
++
++function GroupDot({ color }: { color?: string }) {
++  return (
++    <span
++      className="size-2.5 shrink-0 rounded-full"
++      style={{ backgroundColor: GROUP_COLOR_CSS[color ?? "grey"] }}
++    />
++  );
++}
++
++function summarize(results: TabSaveResult[], what: string): string {
++  const saved = results.filter((r) => r.bookmarkId);
++  const existing = saved.filter((r) => r.alreadyExisted).length;
++  const failed = results.length - saved.length;
++  let text = `Saved ${saved.length} ${saved.length === 1 ? "tab" : "tabs"}${what}`;
++  if (existing > 0) {
++    text += ` (${existing} already in Karakeep)`;
++  }
++  if (failed > 0) {
++    const firstError = results.find((r) => r.error)?.error;
++    text += `. ${failed} failed: ${firstError}`;
++  }
++  return text;
++}
++
++export default function MultipleTabsPage() {
++  const navigate = useNavigate();
++  const location = useLocation();
++  const queryClient = useQueryClient();
++  const { settings, setSettings, isLoaded } = usePluginSettings();
++  const hasTabGroups = typeof chrome.tabGroups !== "undefined";
++
++  const [windowId, setWindowId] = useState<number>();
++  const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
++  const [groups, setGroups] = useState<chrome.tabGroups.TabGroup[]>([]);
++  const [savedGroups, setSavedGroups] = useState<ZBookmarkList[] | null>(null);
++  const [checked, setChecked] = useState<Set<number>>(new Set());
++  const [listIds, setListIds] = useState<string[]>([]);
++  const [tagNames, setTagNames] = useState<string[]>([]);
++  const [progress, setProgress] = useState<string | null>(null);
++  const [result, setResult] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++
++  const wrapperHosts = settings.linkWrapperHosts;
++
++  const loadWindow = async () => {
++    const win = await chrome.windows.getCurrent();
++    const windowTabs = await chrome.tabs.query({ windowId: win.id });
++    setWindowId(win.id);
++    setTabs(windowTabs);
++    if (hasTabGroups) {
++      setGroups(await chrome.tabGroups.query({ windowId: win.id }));
++    }
++    return windowTabs;
++  };
++
++  const loadSavedGroups = async () => {
++    if (!hasTabGroups) return;
++    try {
++      setSavedGroups(await savedGroupLists());
++    } catch (e) {
++      setError(e instanceof Error ? e.message : String(e));
++    }
++  };
++
++  useEffect(() => {
++    if (!isLoaded) return;
++    loadWindow().then((windowTabs) => {
++      const savable = windowTabs.filter(
++        (t) => t.id !== undefined && savableUrl(t, wrapperHosts),
++      );
++      // Selected tabs (shift/ctrl-click on the tab strip) if there are
++      // several, otherwise the whole window.
++      const highlighted = savable.filter((t) => t.highlighted);
++      const initial = highlighted.length > 1 ? highlighted : savable;
++      setChecked(new Set(initial.map((t) => t.id!)));
++    });
++    loadSavedGroups();
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [isLoaded]);
++
++  if (isLoaded && (!settings.apiKey || !settings.address)) {
++    return <Navigate to="/signin" replace />;
++  }
++
++  const canGoBack = (location.state as { canGoBack?: boolean } | null)
++    ?.canGoBack;
++  const busy = progress !== null;
++  const selectedTabs = tabs.filter((t) => t.id && checked.has(t.id));
++  const savableCount = tabs.filter((t) => savableUrl(t, wrapperHosts)).length;
++
++  const toggleTab = (tabId: number) =>
++    setChecked((prev) => {
++      const next = new Set(prev);
++      if (next.has(tabId)) {
++        next.delete(tabId);
++      } else {
++        next.add(tabId);
++      }
++      return next;
++    });
++
++  const closeSaved = async (results: TabSaveResult[]) => {
++    if (!settings.closeTabsAfterBulkSave) return;
++    const ids = results.flatMap((r) =>
++      r.bookmarkId && r.tabId !== undefined ? [r.tabId] : [],
++    );
++    if (ids.length > 0) {
++      await chrome.tabs.remove(ids);
++    }
++  };
++
++  const refreshBadge = async () => {
++    try {
++      const [currentTab] = await chrome.tabs.query({
++        active: true,
++        lastFocusedWindow: true,
++      });
++      await chrome.runtime.sendMessage({
++        type: MessageType.BOOKMARK_REFRESH_BADGE,
++        currentTab,
++      });
++    } catch {
++      // Best-effort, as on the save page.
++    }
++  };
++
++  const run = async (label: string, work: () => Promise<string>) => {
++    setError(null);
++    setResult(null);
++    setProgress(label);
++    try {
++      setResult(await work());
++    } catch (e) {
++      setError(e instanceof Error ? e.message : String(e));
++    } finally {
++      setProgress(null);
++      await queryClient.invalidateQueries();
++      await refreshBadge();
++      await loadWindow();
++    }
++  };
++
++  const onSaveTabs = () =>
++    run(`Saving 0 of ${selectedTabs.length}…`, async () => {
++      const results = await saveTabs(selectedTabs, {
++        wrapperHosts,
++        listIds,
++        tagNames,
++        onProgress: (done) =>
++          setProgress(`Saving ${done} of ${selectedTabs.length}…`),
++      });
++      await closeSaved(results);
++      return summarize(results, "");
++    });
++
++  const onSaveGroup = (group: chrome.tabGroups.TabGroup) => {
++    const groupTabs = tabs.filter((t) => t.groupId === group.id);
++    const title = group.title || "Untitled group";
++    return run(`Saving "${title}"…`, async () => {
++      const { list, results } = await saveTabGroup(group, groupTabs, {
++        mode: settings.tabGroupSaveMode,
++        wrapperHosts,
++        onProgress: (done) =>
++          setProgress(`Saving "${title}": ${done} of ${groupTabs.length}…`),
++      });
++      await closeSaved(results);
++      await loadSavedGroups();
++      return summarize(results, ` to "${list.name}"`);
++    });
++  };
++
++  const onRestoreGroup = (list: ZBookmarkList) =>
++    run(`Opening "${list.name}"…`, async () => {
++      const count = await restoreTabGroup(list, windowId!);
++      return `Opened ${count} ${count === 1 ? "tab" : "tabs"} as a group.`;
++    });
++
++  return (
++    <div className="flex flex-col gap-5">
++      <PopupHeader
++        title="Multiple tabs"
++        onBack={canGoBack ? () => navigate(-1) : undefined}
++      >
++        {!canGoBack && (
++          <HeaderIconButton label="Close" onClick={() => window.close()}>
++            <X className="size-4" />
++          </HeaderIconButton>
++        )}
++      </PopupHeader>
++
++      {!isLoaded ? (
++        <div className="flex justify-center py-8 text-muted-foreground">
++          <Spinner className="size-5" />
++        </div>
++      ) : (
++        <>
++          {error && <ErrorCallout title="Something went wrong">{error}</ErrorCallout>}
++          {progress && (
++            <p className="flex items-center gap-2 text-sm text-muted-foreground">
++              <Spinner className="size-4" />
++              {progress}
++            </p>
++          )}
++          {result && (
++            <p className="flex items-start gap-2 text-sm">
++              <CircleCheck className="mt-0.5 size-4 shrink-0 text-green-600 dark:text-green-500" />
++              {result}
++            </p>
++          )}
++
++          <Section title={`Tabs (${selectedTabs.length} of ${savableCount})`}>
++            <div className="flex justify-end gap-3 text-xs">
++              <button
++                type="button"
++                className="text-muted-foreground hover:text-foreground"
++                onClick={() =>
++                  setChecked(
++                    new Set(
++                      tabs
++                        .filter((t) => savableUrl(t, wrapperHosts))
++                        .map((t) => t.id!),
++                    ),
++                  )
++                }
++              >
++                All
++              </button>
++              <button
++                type="button"
++                className="text-muted-foreground hover:text-foreground"
++                onClick={() => setChecked(new Set())}
++              >
++                None
++              </button>
++            </div>
++            <div className="flex max-h-56 flex-col overflow-y-auto rounded-lg border bg-card">
++              {tabs.map((tab) => {
++                const savable = !!savableUrl(tab, wrapperHosts);
++                return (
++                  <label
++                    key={tab.id}
++                    className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
++                  >
++                    <input
++                      type="checkbox"
++                      className="size-4 shrink-0 accent-primary"
++                      disabled={!savable || busy}
++                      checked={!!tab.id && checked.has(tab.id)}
++                      onChange={() => tab.id && toggleTab(tab.id)}
++                    />
++                    {tab.favIconUrl ? (
++                      <img src={tab.favIconUrl} className="size-4 shrink-0" alt="" />
++                    ) : (
++                      <Globe className="size-4 shrink-0 text-muted-foreground" />
++                    )}
++                    <span className="min-w-0 truncate">
++                      {tab.title || tab.url}
++                    </span>
++                  </label>
++                );
++              })}
++            </div>
++            <ListPicker value={listIds} onChange={setListIds} />
++            <TagPicker value={tagNames} onChange={setTagNames} />
++            <label className="flex items-center justify-between gap-4 text-sm">
++              Close tabs after saving
++              <Switch
++                checked={settings.closeTabsAfterBulkSave}
++                onCheckedChange={(checked) =>
++                  setSettings((s) => ({ ...s, closeTabsAfterBulkSave: checked }))
++                }
++              />
++            </label>
++            <Button
++              onClick={onSaveTabs}
++              disabled={busy || selectedTabs.length === 0}
++            >
++              Save {selectedTabs.length}{" "}
++              {selectedTabs.length === 1 ? "tab" : "tabs"}
++            </Button>
++          </Section>
++
++          {hasTabGroups && (
++            <Section title="Tab groups">
++              {groups.length === 0 && (
++                <p className="text-xs text-muted-foreground">
++                  No tab groups in this window.
++                </p>
++              )}
++              {groups.length > 0 && (
++                <div className="flex flex-col divide-y rounded-lg border bg-card">
++                  {groups.map((group) => {
++                    const count = tabs.filter(
++                      (t) => t.groupId === group.id,
++                    ).length;
++                    return (
++                      <div
++                        key={group.id}
++                        className="flex items-center gap-2 px-3 py-1.5 text-sm"
++                      >
++                        <GroupDot color={group.color} />
++                        <span className="min-w-0 flex-1 truncate">
++                          {group.title || "Untitled group"}
++                          <span className="text-muted-foreground">
++                            {" "}
++                            · {count} {count === 1 ? "tab" : "tabs"}
++                          </span>
++                        </span>
++                        <Button
++                          variant="outline"
++                          size="sm"
++                          className="h-7"
++                          disabled={busy}
++                          onClick={() => onSaveGroup(group)}
++                        >
++                          Save
++                        </Button>
++                      </div>
++                    );
++                  })}
++                </div>
++              )}
++              <p className="text-xs text-muted-foreground">
++                {SAVE_MODE_HINT[settings.tabGroupSaveMode]} Saved groups are
++                lists under &quot;{TAB_GROUPS_LIST_NAME}&quot;.
++              </p>
++
++              <h4 className="pt-1 text-xs font-medium text-muted-foreground">
++                Saved groups
++              </h4>
++              {savedGroups === null ? (
++                <Spinner className="size-4 text-muted-foreground" />
++              ) : savedGroups.length === 0 ? (
++                <p className="text-xs text-muted-foreground">None yet.</p>
++              ) : (
++                <div className="flex max-h-48 flex-col divide-y overflow-y-auto rounded-lg border bg-card">
++                  {savedGroups.map((list) => (
++                    <div
++                      key={list.id}
++                      className="flex items-center gap-2 px-3 py-1.5 text-sm"
++                    >
++                      <GroupDot color={groupColorOfList(list)} />
++                      <span className="min-w-0 flex-1 truncate">
++                        {list.name}
++                      </span>
++                      <Button
++                        variant="outline"
++                        size="sm"
++                        className="h-7"
++                        disabled={busy || windowId === undefined}
++                        onClick={() => onRestoreGroup(list)}
++                      >
++                        Restore
++                      </Button>
++                    </div>
++                  ))}
++                </div>
++              )}
++            </Section>
++          )}
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/apps/browser-extension/src/OptionsPage.tsx b/apps/browser-extension/src/OptionsPage.tsx
+index 23cfec3..561186e 100644
+--- a/apps/browser-extension/src/OptionsPage.tsx
++++ b/apps/browser-extension/src/OptionsPage.tsx
+@@ -218,6 +218,29 @@ export default function OptionsPage() {
+         </SettingsRow>
+       </SettingsSection>
+ 
++      <SettingsSection title="Tab groups">
++        <SettingsRow
++          label="Saving a group again"
++          description="What happens to a saved group's list when you save the group again."
++        >
++          <select
++            value={settings.tabGroupSaveMode}
++            onChange={(e) =>
++              setSettings((s) => ({
++                ...s,
++                tabGroupSaveMode: e.target
++                  .value as typeof s.tabGroupSaveMode,
++              }))
++            }
++            className="h-8 rounded-md border bg-background px-2 text-sm"
++          >
++            <option value="mirror">Mirror the group</option>
++            <option value="add">Only add tabs</option>
++            <option value="snapshot">New snapshot</option>
++          </select>
++        </SettingsRow>
++      </SettingsSection>
++
+       <SettingsSection title="Toolbar badge">
+         <SettingsRow
+           label="Show badge on saved pages"
+diff --git a/apps/browser-extension/src/SavePage.tsx b/apps/browser-extension/src/SavePage.tsx
+index 4cb71f0..9728449 100644
+--- a/apps/browser-extension/src/SavePage.tsx
++++ b/apps/browser-extension/src/SavePage.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useState } from "react";
+ import { useMutation } from "@tanstack/react-query";
+ import { BookmarkPlus, Link2 } from "lucide-react";
+-import { Navigate } from "react-router-dom";
++import { Navigate, useNavigate } from "react-router-dom";
+ 
+ import {
+   BookmarkTypes,
+@@ -9,8 +9,13 @@ import {
+   zNewBookmarkRequestSchema,
+ } from "@karakeep/shared/types/bookmarks";
+ 
+-import { NEW_BOOKMARK_REQUEST_KEY_NAME } from "./background/protocol";
++import {
++  NEW_BOOKMARK_REQUEST_KEY_NAME,
++  OPEN_POPUP_ROUTE_KEY_NAME,
++  OPEN_POPUP_ROUTE_MAX_AGE_MS,
++} from "./background/protocol";
+ import { ErrorCallout } from "./components/ErrorCallout";
++import { MultipleTabsLink } from "./components/MultipleTabsLink";
+ import { StatusMessage } from "./components/StatusMessage";
+ import { Button } from "./components/ui/button";
+ import { Input } from "./components/ui/input";
+@@ -27,6 +32,7 @@ import { isHttpUrl, unwrapWrappedUrl } from "./utils/url";
+ 
+ export default function SavePage() {
+   const api = useTRPC();
++  const navigate = useNavigate();
+   const { settings, isLoaded: isSettingsLoaded } = usePluginSettings();
+   const [error, setError] = useState<string | undefined>(undefined);
+   const [isCapturing, setIsCapturing] = useState(false);
+@@ -81,6 +87,18 @@ export default function SavePage() {
+     }
+ 
+     async function loadBookmarkRequest() {
++      // Opened from the toolbar icon's menu onto another page: go there
++      // without saving the current page.
++      const { [OPEN_POPUP_ROUTE_KEY_NAME]: openRoute } =
++        await chrome.storage.session.get(OPEN_POPUP_ROUTE_KEY_NAME);
++      if (openRoute) {
++        await chrome.storage.session.remove(OPEN_POPUP_ROUTE_KEY_NAME);
++        if (Date.now() - openRoute.at < OPEN_POPUP_ROUTE_MAX_AGE_MS) {
++          navigate(openRoute.route, { replace: true });
++          return;
++        }
++      }
++
+       const [currentTab] = await chrome.tabs.query({
+         active: true,
+         lastFocusedWindow: true,
+@@ -309,6 +327,7 @@ export default function SavePage() {
+               <BookmarkPlus className="size-4" />
+               Save bookmark
+             </Button>
++            <MultipleTabsLink />
+           </form>
+         );
+       }
+diff --git a/apps/browser-extension/src/background/background.ts b/apps/browser-extension/src/background/background.ts
+index 10aeb59..823673d 100644
+--- a/apps/browser-extension/src/background/background.ts
++++ b/apps/browser-extension/src/background/background.ts
+@@ -12,9 +12,13 @@ import {
+ import { getApiClient, initializeClients } from "../utils/trpc";
+ import { MessageType } from "../utils/type";
+ import { isHttpUrl, unwrapWrappedUrl } from "../utils/url";
+-import { NEW_BOOKMARK_REQUEST_KEY_NAME } from "./protocol";
++import {
++  NEW_BOOKMARK_REQUEST_KEY_NAME,
++  OPEN_POPUP_ROUTE_KEY_NAME,
++} from "./protocol";
+ 
+ const OPEN_KARAKEEP_ID = "open-karakeep";
++const SAVE_MULTIPLE_TABS_ID = "save-multiple-tabs";
+ const ADD_LINK_TO_KARAKEEP_ID = "add-link";
+ const CLEAR_CURRENT_CACHE_ID = "clear-current-cache";
+ const CLEAR_ALL_CACHE_ID = "clear-all-cache";
+@@ -61,6 +65,12 @@ function registerContextMenus(settings: Settings) {
+     contexts: ["action"],
+   });
+ 
++  chrome.contextMenus.create({
++    id: SAVE_MULTIPLE_TABS_ID,
++    title: "Save multiple tabs…",
++    contexts: ["action"],
++  });
++
+   chrome.contextMenus.create({
+     id: ADD_LINK_TO_KARAKEEP_ID,
+     title: "Add to Karakeep",
+@@ -112,6 +122,12 @@ async function handleContextMenuClick(
+     });
+   } else if (menuItemId === CLEAR_CURRENT_CACHE_ID) {
+     await clearCurrentPageCache();
++  } else if (menuItemId === SAVE_MULTIPLE_TABS_ID) {
++    // Not awaited: openPopup must run in the click's user-action context.
++    chrome.storage.session.set({
++      [OPEN_POPUP_ROUTE_KEY_NAME]: { route: "/tabs", at: Date.now() },
++    });
++    await chrome.action.openPopup();
+   } else if (menuItemId === CLEAR_ALL_CACHE_ID) {
+     await clearAllCache();
+   } else if (menuItemId === ADD_LINK_TO_KARAKEEP_ID) {
+diff --git a/apps/browser-extension/src/background/protocol.ts b/apps/browser-extension/src/background/protocol.ts
+index ee5c3a6..ad22fde 100644
+--- a/apps/browser-extension/src/background/protocol.ts
++++ b/apps/browser-extension/src/background/protocol.ts
+@@ -1 +1,5 @@
+ export const NEW_BOOKMARK_REQUEST_KEY_NAME = "karakeep-new-bookmark";
++// A popup route ({ route, at }) for the next popup to open on instead of
++// saving the current page; ignored once stale.
++export const OPEN_POPUP_ROUTE_KEY_NAME = "karakeep-open-popup-route";
++export const OPEN_POPUP_ROUTE_MAX_AGE_MS = 10 * 1000;
+diff --git a/apps/browser-extension/src/components/MultipleTabsLink.tsx b/apps/browser-extension/src/components/MultipleTabsLink.tsx
+new file mode 100644
+index 0000000..d97c369
+--- /dev/null
++++ b/apps/browser-extension/src/components/MultipleTabsLink.tsx
+@@ -0,0 +1,15 @@
++import { ArrowRight } from "lucide-react";
++import { Link } from "react-router-dom";
++
++export function MultipleTabsLink() {
++  return (
++    <Link
++      to="/tabs"
++      state={{ canGoBack: true }}
++      className="flex items-center justify-center gap-1 text-xs text-muted-foreground hover:text-foreground"
++    >
++      Save multiple tabs
++      <ArrowRight className="size-3.5" />
++    </Link>
++  );
++}
+diff --git a/apps/browser-extension/src/components/SelectionPickers.tsx b/apps/browser-extension/src/components/SelectionPickers.tsx
+new file mode 100644
+index 0000000..056f61e
+--- /dev/null
++++ b/apps/browser-extension/src/components/SelectionPickers.tsx
+@@ -0,0 +1,224 @@
++// List and tag pickers that collect a selection to apply to several
++// bookmarks at once (ListsSelector and TagsSelector edit one saved bookmark).
++import * as React from "react";
++import { useQuery } from "@tanstack/react-query";
++import { Check, Plus, X } from "lucide-react";
++
++import { useBookmarkLists } from "@karakeep/shared-react/hooks/lists";
++
++import { cn } from "../utils/css";
++import { useTRPC } from "../utils/trpc";
++import { byListPathName, ListPathLabel } from "./BookmarkLists";
++import { Badge } from "./ui/badge";
++import { Button } from "./ui/button";
++import {
++  Command,
++  CommandEmpty,
++  CommandGroup,
++  CommandInput,
++  CommandItem,
++  CommandList,
++  CommandSeparator,
++} from "./ui/command";
++import { DynamicPopoverContent } from "./ui/dynamic-popover";
++import { Popover, PopoverTrigger } from "./ui/popover";
++
++function toggled<T>(values: T[], value: T): T[] {
++  return values.includes(value)
++    ? values.filter((v) => v !== value)
++    : [...values, value];
++}
++
++export function ListPicker({
++  value,
++  onChange,
++}: {
++  value: string[];
++  onChange: (listIds: string[]) => void;
++}) {
++  const [open, setOpen] = React.useState(false);
++  const { data: allLists } = useBookmarkLists();
++  const paths =
++    allLists?.allPaths
++      .filter((path) => path[path.length - 1].userRole !== "viewer")
++      // Smart lists are query-based; bookmarks can't be added by hand.
++      .filter((path) => path[path.length - 1].type !== "smart")
++      .sort(byListPathName) ?? [];
++  const selected = paths.filter((path) =>
++    value.includes(path[path.length - 1].id),
++  );
++
++  return (
++    <div className="flex flex-col gap-1.5">
++      <Popover open={open} onOpenChange={setOpen}>
++        <PopoverTrigger asChild>
++          <Button
++            variant="outline"
++            size="sm"
++            role="combobox"
++            aria-expanded={open}
++            className="h-8 justify-start gap-1.5 font-normal text-muted-foreground hover:text-foreground"
++          >
++            <Plus className="size-3.5" />
++            Add to list
++          </Button>
++        </PopoverTrigger>
++        <DynamicPopoverContent
++          align="start"
++          collisionPadding={16}
++          className="w-[320px] p-0"
++        >
++          <Command>
++            <CommandInput placeholder="Search lists…" />
++            <CommandList>
++              <CommandEmpty>No lists found.</CommandEmpty>
++              <CommandGroup>
++                {paths.map((path) => {
++                  const list = path[path.length - 1];
++                  return (
++                    <CommandItem
++                      key={list.id}
++                      value={list.id}
++                      keywords={[list.name, list.icon]}
++                      onSelect={() => onChange(toggled(value, list.id))}
++                    >
++                      <Check
++                        className={cn(
++                          "mr-2 size-4 shrink-0",
++                          value.includes(list.id) ? "opacity-100" : "opacity-0",
++                        )}
++                      />
++                      <ListPathLabel path={path} />
++                    </CommandItem>
++                  );
++                })}
++              </CommandGroup>
++            </CommandList>
++          </Command>
++        </DynamicPopoverContent>
++      </Popover>
++      {selected.map((path) => {
++        const list = path[path.length - 1];
++        return (
++          <div
++            key={list.id}
++            className="flex items-center justify-between gap-2 text-sm"
++          >
++            <span className="min-w-0 truncate">
++              <ListPathLabel path={path} />
++            </span>
++            <Button
++              variant="ghost"
++              size="icon"
++              className="size-6 text-muted-foreground"
++              onClick={() => onChange(toggled(value, list.id))}
++              aria-label={`Remove ${list.name}`}
++            >
++              <X className="size-3.5" />
++            </Button>
++          </div>
++        );
++      })}
++    </div>
++  );
++}
++
++export function TagPicker({
++  value,
++  onChange,
++}: {
++  value: string[];
++  onChange: (tagNames: string[]) => void;
++}) {
++  const api = useTRPC();
++  const { data: allTags } = useQuery(api.tags.list.queryOptions({}));
++  const [input, setInput] = React.useState("");
++  const [open, setOpen] = React.useState(false);
++  const name = input.trim();
++
++  return (
++    <div className="flex flex-wrap items-center gap-1.5">
++      {value.map((tag) => (
++        <Badge key={tag} variant="secondary" className="gap-1 pr-1">
++          {tag}
++          <button
++            type="button"
++            onClick={() => onChange(toggled(value, tag))}
++            aria-label={`Remove ${tag}`}
++            className="rounded-full hover:bg-muted-foreground/20"
++          >
++            <X className="size-3" />
++          </button>
++        </Badge>
++      ))}
++      <Popover open={open} onOpenChange={setOpen}>
++        <PopoverTrigger asChild>
++          <Button
++            variant="outline"
++            size="sm"
++            role="combobox"
++            aria-expanded={open}
++            className="h-7 gap-1 rounded-full border-dashed px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
++          >
++            <Plus className="size-3.5" />
++            Add tag
++          </Button>
++        </PopoverTrigger>
++        <DynamicPopoverContent
++          align="start"
++          collisionPadding={16}
++          className="w-[320px] p-0"
++        >
++          <Command>
++            <CommandInput
++              value={input}
++              onValueChange={setInput}
++              placeholder="Search or create a tag…"
++            />
++            <CommandList>
++              <CommandEmpty>Type a name to create a tag.</CommandEmpty>
++              {name && !allTags?.tags.some((t) => t.name === name) && (
++                <>
++                  <CommandGroup>
++                    <CommandItem
++                      onSelect={() => {
++                        onChange(toggled(value, name));
++                        setInput("");
++                      }}
++                    >
++                      <Plus className="mr-2 size-4" />
++                      Create &quot;{name}&quot;
++                    </CommandItem>
++                  </CommandGroup>
++                  <CommandSeparator />
++                </>
++              )}
++              <CommandGroup>
++                {allTags?.tags
++                  .sort((a, b) => a.name.localeCompare(b.name))
++                  .map((tag) => (
++                    <CommandItem
++                      key={tag.id}
++                      value={tag.id}
++                      keywords={[tag.name]}
++                      onSelect={() => onChange(toggled(value, tag.name))}
++                    >
++                      <Check
++                        className={cn(
++                          "mr-2 size-4",
++                          value.includes(tag.name)
++                            ? "opacity-100"
++                            : "opacity-0",
++                        )}
++                      />
++                      {tag.name}
++                    </CommandItem>
++                  ))}
++              </CommandGroup>
++            </CommandList>
++          </Command>
++        </DynamicPopoverContent>
++      </Popover>
++    </div>
++  );
++}
+diff --git a/apps/browser-extension/src/main.tsx b/apps/browser-extension/src/main.tsx
+index 8f96e34..b30864a 100644
+--- a/apps/browser-extension/src/main.tsx
++++ b/apps/browser-extension/src/main.tsx
+@@ -7,6 +7,7 @@ import { HashRouter, Route, Routes } from "react-router-dom";
+ import BookmarkDeletedPage from "./BookmarkDeletedPage.tsx";
+ import BookmarkSavedPage from "./BookmarkSavedPage.tsx";
+ import Layout from "./Layout.tsx";
++import MultipleTabsPage from "./MultipleTabsPage.tsx";
+ import OptionsPage from "./OptionsPage.tsx";
+ import SavePage from "./SavePage.tsx";
+ import ServerAddressPage from "./ServerAddressPage.tsx";
+@@ -30,6 +31,7 @@ function App() {
+                 element={<BookmarkDeletedPage />}
+               />
+             </Route>
++            <Route path="/tabs" element={<MultipleTabsPage />} />
+             <Route path="/options" element={<OptionsPage />} />
+             <Route path="/signin" element={<SignInPage />} />
+             <Route path="/server" element={<ServerAddressPage />} />
+diff --git a/apps/browser-extension/src/utils/settings.ts b/apps/browser-extension/src/utils/settings.ts
+index 8ceaa15..e4b0340 100644
+--- a/apps/browser-extension/src/utils/settings.ts
++++ b/apps/browser-extension/src/utils/settings.ts
+@@ -19,6 +19,10 @@ const zSettingsSchema = z.object({
+   singleFileIncludeImages: z.boolean().default(true),
+   autoSave: z.boolean().default(true),
+   linkWrapperHosts: z.array(z.string()).default(DEFAULT_LINK_WRAPPER_HOSTS),
++  closeTabsAfterBulkSave: z.boolean().default(false),
++  // What saving a tab group again does to its list: "mirror" makes the list
++  // match the group, "add" only adds tabs, "snapshot" makes a new list.
++  tabGroupSaveMode: z.enum(["mirror", "add", "snapshot"]).default("mirror"),
+ });
+ 
+ const DEFAULT_SETTINGS: Settings = {
+@@ -33,6 +37,8 @@ const DEFAULT_SETTINGS: Settings = {
+   singleFileIncludeImages: true,
+   autoSave: true,
+   linkWrapperHosts: DEFAULT_LINK_WRAPPER_HOSTS,
++  closeTabsAfterBulkSave: false,
++  tabGroupSaveMode: "mirror",
+ };
+ 
+ export type Settings = z.infer<typeof zSettingsSchema>;
+diff --git a/apps/browser-extension/src/utils/tabs.ts b/apps/browser-extension/src/utils/tabs.ts
+new file mode 100644
+index 0000000..716d1f8
+--- /dev/null
++++ b/apps/browser-extension/src/utils/tabs.ts
+@@ -0,0 +1,335 @@
++// Saving several tabs at once, and saving and restoring tab groups as lists.
++import type { ZBookmark } from "@karakeep/shared/types/bookmarks";
++import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
++import type { ZBookmarkList } from "@karakeep/shared/types/lists";
++import {
++  MAX_LIST_DESCRIPTION_LENGTH,
++  MAX_LIST_NAME_LENGTH,
++} from "@karakeep/shared/types/lists";
++
++import type { Settings } from "./settings";
++import { getApiClient } from "./trpc";
++import { isHttpUrl, unwrapWrappedUrl } from "./url";
++
++type ApiClient = NonNullable<Awaited<ReturnType<typeof getApiClient>>>;
++
++// Saved tab groups are lists under this top-level list.
++export const TAB_GROUPS_LIST_NAME = "Tab groups";
++const TAB_GROUP_ICON = "🗂️";
++// Tab order is kept in the list's description as bookmark id prefixes, so
++// it fits in the description's length limit for groups of ~65 tabs.
++const ORDER_KEY_LENGTH = 6;
++const GROUP_COLORS = [
++  "grey",
++  "blue",
++  "red",
++  "yellow",
++  "green",
++  "pink",
++  "purple",
++  "cyan",
++  "orange",
++] as const;
++type GroupColor = (typeof GROUP_COLORS)[number];
++
++async function apiClient(): Promise<ApiClient> {
++  const client = await getApiClient();
++  if (!client) {
++    throw new Error("Not signed in to Karakeep.");
++  }
++  return client;
++}
++
++/**
++ * The URL a tab would be saved as, or null if it isn't a web page.
++ */
++export function savableUrl(
++  tab: chrome.tabs.Tab,
++  wrapperHosts: string[],
++): string | null {
++  const url = tab.url ?? tab.pendingUrl;
++  if (!url || !isHttpUrl(url)) {
++    return null;
++  }
++  return unwrapWrappedUrl(url, wrapperHosts);
++}
++
++export interface TabSaveResult {
++  tabId?: number;
++  bookmarkId?: string;
++  alreadyExisted?: boolean;
++  error?: string;
++}
++
++/**
++ * Save tabs as bookmarks, one at a time in tab order, then tag them and add
++ * them to lists. A tab that's already saved reuses its bookmark.
++ */
++export async function saveTabs(
++  tabs: chrome.tabs.Tab[],
++  {
++    wrapperHosts,
++    listIds = [],
++    tagNames = [],
++    onProgress,
++  }: {
++    wrapperHosts: string[];
++    listIds?: string[];
++    tagNames?: string[];
++    onProgress?: (done: number) => void;
++  },
++): Promise<TabSaveResult[]> {
++  const api = await apiClient();
++  const results: TabSaveResult[] = [];
++  for (const tab of tabs) {
++    const url = savableUrl(tab, wrapperHosts);
++    try {
++      if (!url) {
++        throw new Error("Not a web page.");
++      }
++      const bookmark = await api.bookmarks.createBookmark.mutate({
++        type: BookmarkTypes.LINK,
++        url,
++        title: tab.title,
++        source: "extension",
++        // Leave the crawler's normal queue to one-off saves.
++        crawlPriority: "low",
++      });
++      if (tagNames.length > 0) {
++        await api.bookmarks.updateTags.mutate({
++          bookmarkId: bookmark.id,
++          attach: tagNames.map((tagName) => ({ tagName })),
++          detach: [],
++        });
++      }
++      for (const listId of listIds) {
++        await api.lists.addToList.mutate({ listId, bookmarkId: bookmark.id });
++      }
++      results.push({
++        tabId: tab.id,
++        bookmarkId: bookmark.id,
++        alreadyExisted: bookmark.alreadyExists,
++      });
++    } catch (e) {
++      results.push({
++        tabId: tab.id,
++        error: e instanceof Error ? e.message : String(e),
++      });
++    }
++    onProgress?.(results.length);
++  }
++  return results;
++}
++
++function describeGroup(color: string, bookmarkIds: string[]): string {
++  let description = `Chrome tab group · color: ${color} · order:`;
++  for (const id of bookmarkIds) {
++    const key = ` ${id.slice(0, ORDER_KEY_LENGTH)}`;
++    if (description.length + key.length > MAX_LIST_DESCRIPTION_LENGTH) {
++      break;
++    }
++    description += key;
++  }
++  return description;
++}
++
++function parseGroupDescription(description?: string | null): {
++  color?: GroupColor;
++  order: string[];
++} {
++  const color = description?.match(/color: ([a-z]+)/)?.[1];
++  const order =
++    description
++      ?.match(/order:((?: [a-z0-9]+)*)/)?.[1]
++      .split(" ")
++      .filter((k) => k) ?? [];
++  return {
++    color: GROUP_COLORS.find((c) => c === color),
++    order,
++  };
++}
++
++/**
++ * The tab group title a saved group's list stands for (snapshot lists carry
++ * the date they were saved).
++ */
++export function groupTitleOfList(list: ZBookmarkList): string {
++  return list.name.replace(/ — \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "");
++}
++
++export function groupColorOfList(list: ZBookmarkList): GroupColor | undefined {
++  return parseGroupDescription(list.description).color;
++}
++
++async function tabGroupsParent(
++  api: ApiClient,
++  create: boolean,
++): Promise<{ parent: ZBookmarkList | null; lists: ZBookmarkList[] }> {
++  const { lists } = await api.lists.list.query();
++  let parent =
++    lists.find(
++      (l) =>
++        l.name === TAB_GROUPS_LIST_NAME && !l.parentId && l.type === "manual",
++    ) ?? null;
++  if (!parent && create) {
++    parent = await api.lists.create.mutate({
++      name: TAB_GROUPS_LIST_NAME,
++      icon: TAB_GROUP_ICON,
++      type: "manual",
++    });
++  }
++  return { parent, lists };
++}
++
++/**
++ * Lists holding saved tab groups, by name.
++ */
++export async function savedGroupLists(): Promise<ZBookmarkList[]> {
++  const api = await apiClient();
++  const { parent, lists } = await tabGroupsParent(api, false);
++  if (!parent) {
++    return [];
++  }
++  return lists
++    .filter((l) => l.parentId === parent.id && l.type === "manual")
++    .sort((a, b) => a.name.localeCompare(b.name));
++}
++
++async function bookmarksInList(
++  api: ApiClient,
++  listId: string,
++): Promise<ZBookmark[]> {
++  const bookmarks: ZBookmark[] = [];
++  let cursor: Parameters<
++    typeof api.bookmarks.getBookmarks.query
++  >[0]["cursor"] = null;
++  do {
++    const page = await api.bookmarks.getBookmarks.query({
++      listId,
++      limit: 100,
++      cursor,
++      sortOrder: "asc",
++    });
++    bookmarks.push(...page.bookmarks);
++    cursor = page.nextCursor;
++  } while (cursor);
++  return bookmarks;
++}
++
++function snapshotStamp(date: Date): string {
++  const pad = (n: number) => String(n).padStart(2, "0");
++  return (
++    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
++    `${pad(date.getHours())}:${pad(date.getMinutes())}`
++  );
++}
++
++/**
++ * Save a tab group's tabs and record the group as a list under "Tab groups".
++ * `mode` decides what happens when the group was saved before: "mirror"
++ * makes the list match the group, "add" only adds to it, "snapshot" always
++ * makes a new list.
++ */
++export async function saveTabGroup(
++  group: chrome.tabGroups.TabGroup,
++  tabs: chrome.tabs.Tab[],
++  {
++    mode,
++    wrapperHosts,
++    onProgress,
++  }: {
++    mode: Settings["tabGroupSaveMode"];
++    wrapperHosts: string[];
++    onProgress?: (done: number) => void;
++  },
++): Promise<{ list: ZBookmarkList; results: TabSaveResult[] }> {
++  const api = await apiClient();
++  const results = await saveTabs(tabs, { wrapperHosts, onProgress });
++  const ids = [
++    ...new Set(results.flatMap((r) => (r.bookmarkId ? [r.bookmarkId] : []))),
++  ];
++
++  const { parent, lists } = await tabGroupsParent(api, true);
++  const title = group.title?.trim() || "Untitled group";
++  const name = (
++    mode === "snapshot" ? `${title} — ${snapshotStamp(new Date())}` : title
++  ).slice(0, MAX_LIST_NAME_LENGTH);
++  let list =
++    mode === "snapshot"
++      ? undefined
++      : lists.find((l) => l.parentId === parent!.id && l.name === name);
++
++  if (!list) {
++    list = await api.lists.create.mutate({
++      name,
++      icon: TAB_GROUP_ICON,
++      type: "manual",
++      parentId: parent!.id,
++      description: describeGroup(group.color, ids),
++    });
++  } else {
++    const existing = (await bookmarksInList(api, list.id)).map((b) => b.id);
++    let order = ids;
++    if (mode === "mirror") {
++      for (const id of existing.filter((id) => !ids.includes(id))) {
++        await api.lists.removeFromList.mutate({
++          listId: list.id,
++          bookmarkId: id,
++        });
++      }
++    } else {
++      order = [...ids, ...existing.filter((id) => !ids.includes(id))];
++    }
++    await api.lists.edit.mutate({
++      listId: list.id,
++      description: describeGroup(group.color, order),
++    });
++  }
++  for (const bookmarkId of ids) {
++    await api.lists.addToList.mutate({ listId: list.id, bookmarkId });
++  }
++  return { list, results };
++}
++
++/**
++ * Open a saved group's bookmarks as a tab group in `windowId`.
++ */
++export async function restoreTabGroup(
++  list: ZBookmarkList,
++  windowId: number,
++): Promise<number> {
++  const api = await apiClient();
++  const { color, order } = parseGroupDescription(list.description);
++  const rank = (b: ZBookmark) => {
++    const i = order.indexOf(b.id.slice(0, ORDER_KEY_LENGTH));
++    return i === -1 ? order.length : i;
++  };
++  // Tabs in their saved order; any without one (added from Karakeep) last,
++  // oldest first.
++  const urls = (await bookmarksInList(api, list.id))
++    .map((b, i) => ({ b, i }))
++    .sort((x, y) => rank(x.b) - rank(y.b) || x.i - y.i)
++    .flatMap(({ b }) =>
++      b.content.type === BookmarkTypes.LINK ? [b.content.url] : [],
++    );
++  if (urls.length === 0) {
++    throw new Error("This group has no links to open.");
++  }
++
++  const tabIds: number[] = [];
++  for (const url of urls) {
++    const tab = await chrome.tabs.create({ windowId, url, active: false });
++    if (tab.id !== undefined) {
++      tabIds.push(tab.id);
++    }
++  }
++  const groupId = await chrome.tabs.group({
++    tabIds: tabIds as [number, ...number[]],
++    createProperties: { windowId },
++  });
++  await chrome.tabGroups.update(groupId, {
++    title: groupTitleOfList(list),
++    ...(color ? { color: color as chrome.tabGroups.TabGroup["color"] } : {}),
++  });
++  return tabIds.length;
++}

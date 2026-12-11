@@ -229,8 +229,10 @@
                     self.homeManagerModules.home-ai
                     self.homeManagerModules.home-agenix
                     self.homeManagerModules.homelab-tools
+                    self.homeManagerModules.karakeep-extension
                   ];
                   programs.homelab-tools.enable = true;
+                  programs.karakeep-extension.enable = true;
                   stylix.targets.emacs.enable = false;
                   stylix.targets.i3.enable = false;
                   stylix.targets.rofi.enable = false;
@@ -295,6 +297,7 @@
         home-sqlit = ./home/modules/sqlit.nix;
         home-drift-check = ./home/modules/drift-check.nix;
         homelab-tools = ./home/modules/homelab-tools.nix;
+        karakeep-extension = ./home/modules/karakeep-extension.nix;
       };
 
       darwinModules = {

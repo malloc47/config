@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <x>
+Date: Fri, 11 Dec 2026 12:42:14 -0500
+Subject: [PATCH 1/2] browser-extension: unwrap link-wrapping proxies (Menlo
+ Security)
+
+---
+ apps/browser-extension/src/OptionsPage.tsx    | 21 ++++++++
+ apps/browser-extension/src/SavePage.tsx       | 16 +++++-
+ .../src/background/background.ts              |  6 ++-
+ .../browser-extension/src/utils/badgeCache.ts |  6 ++-
+ apps/browser-extension/src/utils/settings.ts  |  4 ++
+ apps/browser-extension/src/utils/url.ts       | 49 +++++++++++++++++++
+ 6 files changed, 97 insertions(+), 5 deletions(-)
+
+diff --git a/apps/browser-extension/src/OptionsPage.tsx b/apps/browser-extension/src/OptionsPage.tsx
+index a81e236..23cfec3 100644
+--- a/apps/browser-extension/src/OptionsPage.tsx
++++ b/apps/browser-extension/src/OptionsPage.tsx
+@@ -195,6 +195,27 @@ export default function OptionsPage() {
+             />
+           </SettingsRow>
+         )}
++        <SettingsRow
++          label="Unwrap links from"
++          description="Link-wrapping proxies, comma-separated. Links through them are saved as the link inside."
++        >
++          <Input
++            // Remount when the stored value changes (e.g. once loaded).
++            key={settings.linkWrapperHosts.join(",")}
++            defaultValue={settings.linkWrapperHosts.join(", ")}
++            placeholder="safe.menlosecurity.com"
++            onBlur={(e) =>
++              setSettings((s) => ({
++                ...s,
++                linkWrapperHosts: e.target.value
++                  .split(",")
++                  .map((h) => h.trim().toLowerCase())
++                  .filter((h) => h),
++              }))
++            }
++            className="h-8 w-44"
++          />
++        </SettingsRow>
+       </SettingsSection>
+ 
+       <SettingsSection title="Toolbar badge">
+diff --git a/apps/browser-extension/src/SavePage.tsx b/apps/browser-extension/src/SavePage.tsx
+index a5db87a..4cb71f0 100644
+--- a/apps/browser-extension/src/SavePage.tsx
++++ b/apps/browser-extension/src/SavePage.tsx
+@@ -23,7 +23,7 @@ import {
+ } from "./utils/singlefile";
+ import { useTRPC } from "./utils/trpc";
+ import { MessageType } from "./utils/type";
+-import { isHttpUrl } from "./utils/url";
++import { isHttpUrl, unwrapWrappedUrl } from "./utils/url";
+ 
+ export default function SavePage() {
+   const api = useTRPC();
+@@ -86,7 +86,10 @@ export default function SavePage() {
+         lastFocusedWindow: true,
+       });
+       setCurrentTabId(currentTab?.id);
+-      setCurrentTabUrl(currentTab?.url);
++      setCurrentTabUrl(
++        currentTab?.url &&
++          unwrapWrappedUrl(currentTab.url, settings.linkWrapperHosts),
++      );
+ 
+       let newBookmarkRequest =
+         await getNewBookmarkRequestFromBackgroundScriptIfAny();
+@@ -110,6 +113,15 @@ export default function SavePage() {
+           source: "extension",
+         };
+       }
++      if (newBookmarkRequest.type === BookmarkTypes.LINK) {
++        newBookmarkRequest = {
++          ...newBookmarkRequest,
++          url: unwrapWrappedUrl(
++            newBookmarkRequest.url,
++            settings.linkWrapperHosts,
++          ),
++        };
++      }
+ 
+       setPendingBookmark(newBookmarkRequest);
+       setHasCheckedRequest(true);
+diff --git a/apps/browser-extension/src/background/background.ts b/apps/browser-extension/src/background/background.ts
+index 0acaa91..10aeb59 100644
+--- a/apps/browser-extension/src/background/background.ts
++++ b/apps/browser-extension/src/background/background.ts
+@@ -11,7 +11,7 @@ import {
+ } from "../utils/settings";
+ import { getApiClient, initializeClients } from "../utils/trpc";
+ import { MessageType } from "../utils/type";
+-import { isHttpUrl } from "../utils/url";
++import { isHttpUrl, unwrapWrappedUrl } from "../utils/url";
+ import { NEW_BOOKMARK_REQUEST_KEY_NAME } from "./protocol";
+ 
+ const OPEN_KARAKEEP_ID = "open-karakeep";
+@@ -205,7 +205,9 @@ async function searchCurrentUrl(tabUrl?: string) {
+       console.log("Opening bookmark details page:", targetUrl);
+     } else {
+       // No exact match, open search results page
+-      const searchQuery = encodeURIComponent(`url:${tabUrl}`);
++      const searchQuery = encodeURIComponent(
++        `url:${unwrapWrappedUrl(tabUrl, settings.linkWrapperHosts)}`,
++      );
+       targetUrl = `${serverAddress}/dashboard/search?q=${searchQuery}`;
+       console.log("Opening search results page:", targetUrl);
+     }
+diff --git a/apps/browser-extension/src/utils/badgeCache.ts b/apps/browser-extension/src/utils/badgeCache.ts
+index dc91e96..986a74b 100644
+--- a/apps/browser-extension/src/utils/badgeCache.ts
++++ b/apps/browser-extension/src/utils/badgeCache.ts
+@@ -1,6 +1,7 @@
+ // Badge count cache helpers
+ import { getPluginSettings } from "./settings";
+ import { getApiClient, getQueryClient } from "./trpc";
++import { unwrapWrappedUrl } from "./url";
+ 
+ /**
+  * Fetches the bookmark status for a given URL from the API.
+@@ -15,7 +16,10 @@ async function fetchBadgeStatus(url: string): Promise<string | null> {
+     throw new Error("[badgeCache] API client not configured");
+   }
+   try {
+-    const data = await api.bookmarks.checkUrl.query({ url });
++    const { linkWrapperHosts } = await getPluginSettings();
++    const data = await api.bookmarks.checkUrl.query({
++      url: unwrapWrappedUrl(url, linkWrapperHosts),
++    });
+     return data.bookmarkId;
+   } catch (error) {
+     console.error(`[badgeCache] Failed to fetch status for ${url}:`, error);
+diff --git a/apps/browser-extension/src/utils/settings.ts b/apps/browser-extension/src/utils/settings.ts
+index 0913ece..8ceaa15 100644
+--- a/apps/browser-extension/src/utils/settings.ts
++++ b/apps/browser-extension/src/utils/settings.ts
+@@ -3,6 +3,8 @@ import { z } from "zod";
+ 
+ export const DEFAULT_BADGE_CACHE_EXPIRE_MS = 60 * 60 * 1000; // 1 hour
+ export const DEFAULT_SHOW_COUNT_BADGE = false;
++// Link-wrapping proxies whose links are saved as the URL inside them.
++export const DEFAULT_LINK_WRAPPER_HOSTS = ["safe.menlosecurity.com"];
+ 
+ const zSettingsSchema = z.object({
+   apiKey: z.string(),
+@@ -16,6 +18,7 @@ const zSettingsSchema = z.object({
+   useSingleFile: z.boolean().default(false),
+   singleFileIncludeImages: z.boolean().default(true),
+   autoSave: z.boolean().default(true),
++  linkWrapperHosts: z.array(z.string()).default(DEFAULT_LINK_WRAPPER_HOSTS),
+ });
+ 
+ const DEFAULT_SETTINGS: Settings = {
+@@ -29,6 +32,7 @@ const DEFAULT_SETTINGS: Settings = {
+   useSingleFile: false,
+   singleFileIncludeImages: true,
+   autoSave: true,
++  linkWrapperHosts: DEFAULT_LINK_WRAPPER_HOSTS,
+ };
+ 
+ export type Settings = z.infer<typeof zSettingsSchema>;
+diff --git a/apps/browser-extension/src/utils/url.ts b/apps/browser-extension/src/utils/url.ts
+index 9ed423a..d302414 100644
+--- a/apps/browser-extension/src/utils/url.ts
++++ b/apps/browser-extension/src/utils/url.ts
+@@ -39,3 +39,52 @@ export function urlsMatchIgnoringAnchorAndTrailingSlash(
+ ): boolean {
+   return normalizeUrl(url1, base) === normalizeUrl(url2, base);
+ }
++
++/**
++ * Return the URL inside a link-wrapping proxy such as Menlo Security
++ * (https://safe.menlosecurity.com/<real-url>) when its host is one of
++ * `wrapperHosts`, or `url` unchanged otherwise. Handles percent-encoded
++ * inner URLs, "https:/" collapsed by some proxies, and nested wrappers.
++ * @param url The URL to unwrap.
++ * @param wrapperHosts Hostnames of link-wrapping proxies.
++ * @returns The unwrapped URL.
++ */
++export function unwrapWrappedUrl(url: string, wrapperHosts: string[]): string {
++  const hosts = wrapperHosts.map((h) => h.trim().toLowerCase());
++  for (let depth = 0; depth < 5; depth++) {
++    let outer: URL;
++    try {
++      outer = new URL(url);
++    } catch {
++      return url;
++    }
++    if (!hosts.includes(outer.hostname)) {
++      return url;
++    }
++    // Everything after the wrapper's host is the real URL, query included.
++    const hostEnd =
++      url.toLowerCase().indexOf(outer.host, url.indexOf("//") + 2) +
++      outer.host.length;
++    let inner = url.slice(hostEnd).replace(/^\/+/, "");
++    if (/^https?%3a/i.test(inner)) {
++      try {
++        inner = decodeURIComponent(inner);
++      } catch {
++        return url;
++      }
++    }
++    inner = inner.replace(
++      /^(https?):\/*/i,
++      (_, scheme: string) => `${scheme.toLowerCase()}://`,
++    );
++    try {
++      if (!isHttpUrl(inner) || !new URL(inner).host) {
++        return url;
++      }
++    } catch {
++      return url;
++    }
++    url = inner;
++  }
++  return url;
++}
