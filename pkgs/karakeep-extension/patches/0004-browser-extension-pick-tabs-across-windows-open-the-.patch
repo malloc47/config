@@ -1,0 +1,372 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jarrell Waggoner <malloc47@gmail.com>
+Date: Fri, 11 Dec 2026 13:50:41 -0500
+Subject: [PATCH] browser-extension: pick tabs across windows; open the
+ multiple-tabs page in a tab
+
+---
+ .../src/MultipleTabsPage.tsx                  | 250 ++++++++++++++----
+ apps/browser-extension/src/main.tsx           |   5 +-
+ 2 files changed, 204 insertions(+), 51 deletions(-)
+
+diff --git a/apps/browser-extension/src/MultipleTabsPage.tsx b/apps/browser-extension/src/MultipleTabsPage.tsx
+index 464f269..788340e 100644
+--- a/apps/browser-extension/src/MultipleTabsPage.tsx
++++ b/apps/browser-extension/src/MultipleTabsPage.tsx
+@@ -1,7 +1,12 @@
+ import { useEffect, useState } from "react";
+ import { useQueryClient } from "@tanstack/react-query";
+-import { CircleCheck, Globe, X } from "lucide-react";
+-import { Navigate, useLocation, useNavigate } from "react-router-dom";
++import { CircleCheck, ExternalLink, Globe, X } from "lucide-react";
++import {
++  Navigate,
++  useLocation,
++  useNavigate,
++  useSearchParams,
++} from "react-router-dom";
+ 
+ import type { ZBookmarkList } from "@karakeep/shared/types/lists";
+ 
+@@ -11,6 +16,7 @@ import { ListPicker, TagPicker } from "./components/SelectionPickers";
+ import { Button } from "./components/ui/button";
+ import { Switch } from "./components/ui/switch";
+ import Spinner from "./Spinner";
++import { cn } from "./utils/css";
+ import usePluginSettings from "./utils/settings";
+ import {
+   groupColorOfList,
+@@ -90,9 +96,16 @@ export default function MultipleTabsPage() {
+   const queryClient = useQueryClient();
+   const { settings, setSettings, isLoaded } = usePluginSettings();
+   const hasTabGroups = typeof chrome.tabGroups !== "undefined";
++  const [searchParams] = useSearchParams();
++  // Popped out into a full tab (see popOut) rather than the toolbar popup.
++  const inTab = searchParams.get("view") === "tab";
+ 
+-  const [windowId, setWindowId] = useState<number>();
+-  const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
++  const [windows, setWindows] = useState<chrome.windows.Window[]>([]);
++  // The window the page was opened from, and the one whose tabs are shown.
++  const [sourceWindowId, setSourceWindowId] = useState<number>();
++  const [viewWindowId, setViewWindowId] = useState<number>();
++  // This page's own tab when popped out, never listed.
++  const [ownTabId, setOwnTabId] = useState<number>();
+   const [groups, setGroups] = useState<chrome.tabGroups.TabGroup[]>([]);
+   const [savedGroups, setSavedGroups] = useState<ZBookmarkList[] | null>(null);
+   const [checked, setChecked] = useState<Set<number>>(new Set());
+@@ -104,15 +117,16 @@ export default function MultipleTabsPage() {
+ 
+   const wrapperHosts = settings.linkWrapperHosts;
+ 
+-  const loadWindow = async () => {
+-    const win = await chrome.windows.getCurrent();
+-    const windowTabs = await chrome.tabs.query({ windowId: win.id });
+-    setWindowId(win.id);
+-    setTabs(windowTabs);
+-    if (hasTabGroups) {
+-      setGroups(await chrome.tabGroups.query({ windowId: win.id }));
+-    }
+-    return windowTabs;
++  const tabsOf = (w?: chrome.windows.Window, ownId = ownTabId) =>
++    (w?.tabs ?? []).filter((t) => t.id !== undefined && t.id !== ownId);
++
++  const loadWindows = async () => {
++    const all = await chrome.windows.getAll({
++      populate: true,
++      windowTypes: ["normal"],
++    });
++    setWindows(all);
++    return all;
+   };
+ 
+   const loadSavedGroups = async () => {
+@@ -126,20 +140,79 @@ export default function MultipleTabsPage() {
+ 
+   useEffect(() => {
+     if (!isLoaded) return;
+-    loadWindow().then((windowTabs) => {
+-      const savable = windowTabs.filter(
+-        (t) => t.id !== undefined && savableUrl(t, wrapperHosts),
+-      );
++    (async () => {
++      const ownId = inTab ? (await chrome.tabs.getCurrent())?.id : undefined;
++      setOwnTabId(ownId);
++      const all = await loadWindows();
++      const from = Number(searchParams.get("from"));
++      const source =
++        all.find((w) => w.id === from) ?? (await chrome.windows.getCurrent());
++      setSourceWindowId(source.id);
++      setViewWindowId(source.id);
++      const carried = searchParams.get("sel");
++      if (carried !== null) {
++        // The popup's selection, carried over when popping out.
++        setChecked(new Set(carried.split(",").filter((id) => id).map(Number)));
++        return;
++      }
++      const savable = tabsOf(
++        all.find((w) => w.id === source.id),
++        ownId,
++      ).filter((t) => savableUrl(t, wrapperHosts));
+       // Selected tabs (shift/ctrl-click on the tab strip) if there are
+       // several, otherwise the whole window.
+       const highlighted = savable.filter((t) => t.highlighted);
+       const initial = highlighted.length > 1 ? highlighted : savable;
+       setChecked(new Set(initial.map((t) => t.id!)));
+-    });
++    })();
+     loadSavedGroups();
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [isLoaded]);
+ 
++  // Follow tabs and windows opening, closing and moving while open.
++  useEffect(() => {
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    const reload = () => {
++      clearTimeout(timer);
++      timer = setTimeout(loadWindows, 250);
++    };
++    const events = [
++      chrome.tabs.onCreated,
++      chrome.tabs.onRemoved,
++      chrome.tabs.onUpdated,
++      chrome.tabs.onMoved,
++      chrome.tabs.onAttached,
++      chrome.tabs.onDetached,
++      chrome.windows.onCreated,
++      chrome.windows.onRemoved,
++    ] as unknown as chrome.events.Event<() => void>[];
++    events.forEach((e) => e.addListener(reload));
++    return () => {
++      clearTimeout(timer);
++      events.forEach((e) => e.removeListener(reload));
++    };
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
++
++  // Show another window if the one shown closes.
++  useEffect(() => {
++    if (windows.length > 0 && !windows.some((w) => w.id === viewWindowId)) {
++      setViewWindowId(
++        windows.find((w) => w.id === sourceWindowId)?.id ?? windows[0].id,
++      );
++    }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [windows]);
++
++  useEffect(() => {
++    if (!hasTabGroups || viewWindowId === undefined) return;
++    chrome.tabGroups
++      .query({ windowId: viewWindowId })
++      .then(setGroups)
++      .catch(() => setGroups([]));
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [viewWindowId, windows]);
++
+   if (isLoaded && (!settings.apiKey || !settings.address)) {
+     return <Navigate to="/signin" replace />;
+   }
+@@ -147,8 +220,59 @@ export default function MultipleTabsPage() {
+   const canGoBack = (location.state as { canGoBack?: boolean } | null)
+     ?.canGoBack;
+   const busy = progress !== null;
+-  const selectedTabs = tabs.filter((t) => t.id && checked.has(t.id));
+-  const savableCount = tabs.filter((t) => savableUrl(t, wrapperHosts)).length;
++  const tabs = tabsOf(windows.find((w) => w.id === viewWindowId));
++  // Selected tabs in every window, in window then tab order.
++  const selectedTabs = windows
++    .flatMap((w) => tabsOf(w))
++    .filter((t) => checked.has(t.id!));
++  const selectedWindows = new Set(selectedTabs.map((t) => t.windowId)).size;
++  const viewSavable = tabs.filter((t) => savableUrl(t, wrapperHosts));
++
++  const windowLabel = (w: chrome.windows.Window, i: number) => {
++    const windowTabs = tabsOf(w);
++    const shown = windowTabs.find((t) => t.active) ?? windowTabs[0];
++    const name = w.id === sourceWindowId ? "This window" : `Window ${i + 1}`;
++    const title = (shown?.title ?? "").slice(0, 40);
++    const selected = windowTabs.filter((t) => checked.has(t.id!)).length;
++    const counts = `${windowTabs.length} tabs${selected ? `, ${selected} selected` : ""}`;
++    return `${name}: ${title} (${counts})`;
++  };
++
++  const setVisibleChecked = (on: boolean) =>
++    setChecked((prev) => {
++      const next = new Set(prev);
++      for (const t of viewSavable) {
++        if (on) {
++          next.add(t.id!);
++        } else {
++          next.delete(t.id!);
++        }
++      }
++      return next;
++    });
++
++  // Reopen this page in a full tab, which is easier to pick tabs in, keeping
++  // the window it was opened from and the selection.
++  const popOut = async () => {
++    const params = new URLSearchParams({
++      view: "tab",
++      from: String(sourceWindowId),
++      sel: [...checked].join(","),
++    });
++    await chrome.tabs.create({
++      windowId: sourceWindowId,
++      url: chrome.runtime.getURL(`index.html#/tabs?${params}`),
++    });
++    window.close();
++  };
++
++  const closePage = async () => {
++    if (inTab && ownTabId !== undefined) {
++      await chrome.tabs.remove(ownTabId);
++    } else {
++      window.close();
++    }
++  };
+ 
+   const toggleTab = (tabId: number) =>
+     setChecked((prev) => {
+@@ -198,7 +322,7 @@ export default function MultipleTabsPage() {
+       setProgress(null);
+       await queryClient.invalidateQueries();
+       await refreshBadge();
+-      await loadWindow();
++      await loadWindows();
+     }
+   };
+ 
+@@ -233,7 +357,7 @@ export default function MultipleTabsPage() {
+ 
+   const onRestoreGroup = (list: ZBookmarkList) =>
+     run(`Opening "${list.name}"…`, async () => {
+-      const count = await restoreTabGroup(list, windowId!);
++      const count = await restoreTabGroup(list, viewWindowId!);
+       return `Opened ${count} ${count === 1 ? "tab" : "tabs"} as a group.`;
+     });
+ 
+@@ -241,10 +365,19 @@ export default function MultipleTabsPage() {
+     <div className="flex flex-col gap-5">
+       <PopupHeader
+         title="Multiple tabs"
+-        onBack={canGoBack ? () => navigate(-1) : undefined}
++        onBack={canGoBack && !inTab ? () => navigate(-1) : undefined}
+       >
+-        {!canGoBack && (
+-          <HeaderIconButton label="Close" onClick={() => window.close()}>
++        {!inTab && (
++          <HeaderIconButton
++            label="Open in a tab"
++            onClick={popOut}
++            disabled={sourceWindowId === undefined}
++          >
++            <ExternalLink className="size-4" />
++          </HeaderIconButton>
++        )}
++        {(inTab || !canGoBack) && (
++          <HeaderIconButton label="Close" onClick={closePage}>
+             <X className="size-4" />
+           </HeaderIconButton>
+         )}
+@@ -270,32 +403,49 @@ export default function MultipleTabsPage() {
+             </p>
+           )}
+ 
+-          <Section title={`Tabs (${selectedTabs.length} of ${savableCount})`}>
+-            <div className="flex justify-end gap-3 text-xs">
+-              <button
+-                type="button"
+-                className="text-muted-foreground hover:text-foreground"
+-                onClick={() =>
+-                  setChecked(
+-                    new Set(
+-                      tabs
+-                        .filter((t) => savableUrl(t, wrapperHosts))
+-                        .map((t) => t.id!),
+-                    ),
+-                  )
+-                }
+-              >
+-                All
+-              </button>
+-              <button
+-                type="button"
+-                className="text-muted-foreground hover:text-foreground"
+-                onClick={() => setChecked(new Set())}
++          <Section title="Tabs">
++            {windows.length > 1 && viewWindowId !== undefined && (
++              <select
++                aria-label="Window"
++                value={viewWindowId}
++                onChange={(e) => setViewWindowId(Number(e.target.value))}
++                className="h-8 w-full rounded-md border bg-background px-2 text-sm"
+               >
+-                None
+-              </button>
++                {windows.map((w, i) => (
++                  <option key={w.id} value={w.id}>
++                    {windowLabel(w, i)}
++                  </option>
++                ))}
++              </select>
++            )}
++            <div className="flex items-center justify-between gap-3 text-xs">
++              <span className="text-muted-foreground">
++                {selectedTabs.length} selected
++                {selectedWindows > 1 && ` across ${selectedWindows} windows`}
++              </span>
++              <span className="flex gap-3">
++                <button
++                  type="button"
++                  className="text-muted-foreground hover:text-foreground"
++                  onClick={() => setVisibleChecked(true)}
++                >
++                  All
++                </button>
++                <button
++                  type="button"
++                  className="text-muted-foreground hover:text-foreground"
++                  onClick={() => setVisibleChecked(false)}
++                >
++                  None
++                </button>
++              </span>
+             </div>
+-            <div className="flex max-h-56 flex-col overflow-y-auto rounded-lg border bg-card">
++            <div
++              className={cn(
++                "flex flex-col overflow-y-auto rounded-lg border bg-card",
++                inTab ? "max-h-[60vh]" : "max-h-56",
++              )}
++            >
+               {tabs.map((tab) => {
+                 const savable = !!savableUrl(tab, wrapperHosts);
+                 return (
+@@ -409,7 +559,7 @@ export default function MultipleTabsPage() {
+                         variant="outline"
+                         size="sm"
+                         className="h-7"
+-                        disabled={busy || windowId === undefined}
++                        disabled={busy || viewWindowId === undefined}
+                         onClick={() => onRestoreGroup(list)}
+                       >
+                         Restore
+diff --git a/apps/browser-extension/src/main.tsx b/apps/browser-extension/src/main.tsx
+index b30864a..2911ba7 100644
+--- a/apps/browser-extension/src/main.tsx
++++ b/apps/browser-extension/src/main.tsx
+@@ -14,9 +14,12 @@ import ServerAddressPage from "./ServerAddressPage.tsx";
+ import SignInPage from "./SignInPage.tsx";
+ import { Providers } from "./utils/providers.tsx";
+ 
++// Pages popped out into a full tab (#/tabs?view=tab) get more room.
++const inTab = window.location.hash.includes("view=tab");
++
+ function App() {
+   return (
+-    <div className="w-96 p-4">
++    <div className={inTab ? "mx-auto w-full max-w-3xl p-4" : "w-96 p-4"}>
+       <Providers>
+         <HashRouter>
+           <Routes>

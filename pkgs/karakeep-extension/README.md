@@ -13,6 +13,10 @@ Karakeep's browser extension built from the same source as nixpkgs'
   tabs…" on the toolbar icon's right-click menu.
 - `0003`: create a list from that page's list picker ("Search or create a
   list…"), like tags.
+- `0004`: pick tabs from several windows on that page (a window dropdown;
+  ticks are kept per tab across windows, saved together, closed in their own
+  windows), and "Open in a tab" to pop the page out into a full, wider tab
+  that follows tabs opening and closing.
 
 Installed by `home/modules/karakeep-extension.nix` to
 `~/.local/share/karakeep-extension`: load it once in `chrome://extensions`
