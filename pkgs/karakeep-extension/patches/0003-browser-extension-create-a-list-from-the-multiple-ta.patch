@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jarrell Waggoner <malloc47@gmail.com>
+Date: Fri, 11 Dec 2026 13:34:18 -0500
+Subject: [PATCH] browser-extension: create a list from the multiple-tabs list
+ picker
+
+---
+ .../src/components/SelectionPickers.tsx       | 46 +++++++++++++++++--
+ 1 file changed, 43 insertions(+), 3 deletions(-)
+
+diff --git a/apps/browser-extension/src/components/SelectionPickers.tsx b/apps/browser-extension/src/components/SelectionPickers.tsx
+index 056f61e..2723f86 100644
+--- a/apps/browser-extension/src/components/SelectionPickers.tsx
++++ b/apps/browser-extension/src/components/SelectionPickers.tsx
+@@ -4,7 +4,10 @@ import * as React from "react";
+ import { useQuery } from "@tanstack/react-query";
+ import { Check, Plus, X } from "lucide-react";
+ 
+-import { useBookmarkLists } from "@karakeep/shared-react/hooks/lists";
++import {
++  useBookmarkLists,
++  useCreateBookmarkList,
++} from "@karakeep/shared-react/hooks/lists";
+ 
+ import { cn } from "../utils/css";
+ import { useTRPC } from "../utils/trpc";
+@@ -37,7 +40,18 @@ export function ListPicker({
+   onChange: (listIds: string[]) => void;
+ }) {
+   const [open, setOpen] = React.useState(false);
++  const [input, setInput] = React.useState("");
++  const [error, setError] = React.useState<string | null>(null);
+   const { data: allLists } = useBookmarkLists();
++  const { mutate: createList, isPending: isCreating } = useCreateBookmarkList({
++    onSuccess: (list) => {
++      onChange([...value, list.id]);
++      setInput("");
++      setError(null);
++    },
++    onError: (e) => setError(e.message),
++  });
++  const name = input.trim();
+   const paths =
+     allLists?.allPaths
+       .filter((path) => path[path.length - 1].userRole !== "viewer")
+@@ -69,9 +83,34 @@ export function ListPicker({
+           className="w-[320px] p-0"
+         >
+           <Command>
+-            <CommandInput placeholder="Search lists…" />
++            <CommandInput
++              value={input}
++              onValueChange={setInput}
++              placeholder="Search or create a list…"
++            />
+             <CommandList>
+-              <CommandEmpty>No lists found.</CommandEmpty>
++              <CommandEmpty>Type a name to create a list.</CommandEmpty>
++              {name &&
++                !paths.some(
++                  (path) =>
++                    path[path.length - 1].name.toLowerCase() ===
++                    name.toLowerCase(),
++                ) && (
++                  <>
++                    <CommandGroup>
++                      <CommandItem
++                        disabled={isCreating}
++                        onSelect={() =>
++                          createList({ name, icon: "📁", type: "manual" })
++                        }
++                      >
++                        <Plus className="mr-2 size-4" />
++                        Create &quot;{name}&quot;
++                      </CommandItem>
++                    </CommandGroup>
++                    <CommandSeparator />
++                  </>
++                )}
+               <CommandGroup>
+                 {paths.map((path) => {
+                   const list = path[path.length - 1];
+@@ -97,6 +136,7 @@ export function ListPicker({
+           </Command>
+         </DynamicPopoverContent>
+       </Popover>
++      {error && <p className="text-xs text-destructive">{error}</p>}
+       {selected.map((path) => {
+         const list = path[path.length - 1];
+         return (

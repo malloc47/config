@@ -11,6 +11,8 @@ Karakeep's browser extension built from the same source as nixpkgs'
   under "Tab groups" and restored as groups; setting "Saving a group again"
   (mirror, add, snapshot). Reached from the save page or "Save multiple
   tabs…" on the toolbar icon's right-click menu.
+- `0003`: create a list from that page's list picker ("Search or create a
+  list…"), like tags.
 
 Installed by `home/modules/karakeep-extension.nix` to
 `~/.local/share/karakeep-extension`: load it once in `chrome://extensions`
@@ -28,10 +30,10 @@ git clone https://github.com/karakeep-app/karakeep && cd karakeep
 git checkout cli/v<version>           # nixpkgs' tag, see karakeep's package.nix
 for p in <nixpkgs>/pkgs/by-name/ka/karakeep/patches/{use-local-font,dont-lock-pnpm-version}.patch; do
   patch -p1 < "$p"; done
-git commit -qam nixpkgs
+git commit -qam nixpkgs && git tag base
 git am <config>/pkgs/karakeep-extension/patches/*.patch   # resolve conflicts
 # ...edit, commit...
-git format-patch --zero-commit --no-signature -o <config>/pkgs/karakeep-extension/patches HEAD~2
+git format-patch -N --zero-commit --no-signature -o <config>/pkgs/karakeep-extension/patches base..
 ```
 
 The build runs `tsc`, so type errors fail it.
