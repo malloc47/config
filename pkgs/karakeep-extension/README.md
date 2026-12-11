@@ -20,6 +20,8 @@ Karakeep's browser extension built from the same source as nixpkgs'
 - `0005`: a search box on that page filtering tabs by title or URL (every
   word must match), in the chosen window or, with "All windows" (remembered),
   every window under headings; All/None act on the matches.
+- `0006`: shift-click range selection in that tab list (over the tabs shown,
+  setting the range to the clicked tab's new state).
 
 Installed by `home/modules/karakeep-extension.nix` to
 `~/.local/share/karakeep-extension`: load it once in `chrome://extensions`

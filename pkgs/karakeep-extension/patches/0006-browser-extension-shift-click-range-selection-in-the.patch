@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jarrell Waggoner <malloc47@gmail.com>
+Date: Fri, 11 Dec 2026 16:01:46 -0500
+Subject: [PATCH] browser-extension: shift-click range selection in the
+ multiple-tabs list
+
+---
+ .../src/MultipleTabsPage.tsx                  | 39 +++++++++++++++----
+ 1 file changed, 31 insertions(+), 8 deletions(-)
+
+diff --git a/apps/browser-extension/src/MultipleTabsPage.tsx b/apps/browser-extension/src/MultipleTabsPage.tsx
+index 959b0ac..9260356 100644
+--- a/apps/browser-extension/src/MultipleTabsPage.tsx
++++ b/apps/browser-extension/src/MultipleTabsPage.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { useQueryClient } from "@tanstack/react-query";
+ import { CircleCheck, ExternalLink, Globe, Search, X } from "lucide-react";
+ import {
+@@ -111,6 +111,8 @@ export default function MultipleTabsPage() {
+   const [savedGroups, setSavedGroups] = useState<ZBookmarkList[] | null>(null);
+   const [checked, setChecked] = useState<Set<number>>(new Set());
+   const [query, setQuery] = useState("");
++  // The last tab clicked, where a shift-click range starts.
++  const rangeAnchor = useRef<number | null>(null);
+   const [listIds, setListIds] = useState<string[]>([]);
+   const [tagNames, setTagNames] = useState<string[]>([]);
+   const [progress, setProgress] = useState<string | null>(null);
+@@ -298,16 +300,30 @@ export default function MultipleTabsPage() {
+     }
+   };
+ 
+-  const toggleTab = (tabId: number) =>
++  // Toggle a tab; with shift, set every listed tab from the last one clicked
++  // to this one the same way.
++  const clickTab = (tabId: number, shift: boolean) => {
++    const order = viewSavable.map((t) => t.id!);
++    const from = shift ? order.indexOf(rangeAnchor.current ?? -1) : -1;
++    const to = order.indexOf(tabId);
++    const range =
++      from !== -1 && to !== -1
++        ? order.slice(Math.min(from, to), Math.max(from, to) + 1)
++        : [tabId];
+     setChecked((prev) => {
++      const on = !prev.has(tabId);
+       const next = new Set(prev);
+-      if (next.has(tabId)) {
+-        next.delete(tabId);
+-      } else {
+-        next.add(tabId);
++      for (const id of range) {
++        if (on) {
++          next.add(id);
++        } else {
++          next.delete(id);
++        }
+       }
+       return next;
+     });
++    rangeAnchor.current = tabId;
++  };
+ 
+   const closeSaved = async (results: TabSaveResult[]) => {
+     if (!settings.closeTabsAfterBulkSave) return;
+@@ -519,14 +535,21 @@ export default function MultipleTabsPage() {
+                     return (
+                       <label
+                         key={tab.id}
+-                        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
++                        className="flex cursor-pointer select-none items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
+                       >
+                         <input
+                           type="checkbox"
+                           className="size-4 shrink-0 accent-primary"
+                           disabled={!savable || busy}
+                           checked={!!tab.id && checked.has(tab.id)}
+-                          onChange={() => tab.id && toggleTab(tab.id)}
++                          // A checkbox's change event is its click, which
++                          // carries the shift key (also from clicking the label).
++                          onChange={(e) =>
++                            clickTab(
++                              tab.id!,
++                              (e.nativeEvent as MouseEvent).shiftKey,
++                            )
++                          }
+                         />
+                         {tab.favIconUrl ? (
+                           <img src={tab.favIconUrl} className="size-4 shrink-0" alt="" />
