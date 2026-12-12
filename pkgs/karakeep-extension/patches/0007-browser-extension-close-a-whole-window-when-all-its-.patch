@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jarrell Waggoner <malloc47@gmail.com>
+Date: Sat, 12 Dec 2026 10:40:02 -0500
+Subject: [PATCH] browser-extension: close a whole window when all its tabs are
+ saved
+
+---
+ .../src/MultipleTabsPage.tsx                  | 75 +++++++++++++++++--
+ 1 file changed, 70 insertions(+), 5 deletions(-)
+
+diff --git a/apps/browser-extension/src/MultipleTabsPage.tsx b/apps/browser-extension/src/MultipleTabsPage.tsx
+index 9260356..ca6abb3 100644
+--- a/apps/browser-extension/src/MultipleTabsPage.tsx
++++ b/apps/browser-extension/src/MultipleTabsPage.tsx
+@@ -76,6 +76,16 @@ function GroupDot({ color }: { color?: string }) {
+   );
+ }
+ 
++// A blank new-tab page, which doesn't stop a window from being closed whole.
++function isNewTabPage(tab: chrome.tabs.Tab): boolean {
++  const url = tab.url || tab.pendingUrl || "";
++  return (
++    url === "" ||
++    url === "about:blank" ||
++    /^[a-z-]+:\/\/(newtab|new-tab-page)\/?$/.test(url)
++  );
++}
++
+ function summarize(results: TabSaveResult[], what: string): string {
+   const saved = results.filter((r) => r.bookmarkId);
+   const existing = saved.filter((r) => r.alreadyExisted).length;
+@@ -325,13 +335,62 @@ export default function MultipleTabsPage() {
+     rangeAnchor.current = tabId;
+   };
+ 
++  // Close the saved tabs. A window whose tabs were all saved (besides blank
++  // new-tab pages and this page) is closed as a whole instead, so Chrome can
++  // restore it in one go from its history.
+   const closeSaved = async (results: TabSaveResult[]) => {
+     if (!settings.closeTabsAfterBulkSave) return;
+-    const ids = results.flatMap((r) =>
+-      r.bookmarkId && r.tabId !== undefined ? [r.tabId] : [],
++    const saved = new Set(
++      results.flatMap((r) =>
++        r.bookmarkId && r.tabId !== undefined ? [r.tabId] : [],
++      ),
++    );
++    if (saved.size === 0) return;
++    const current = await chrome.windows.getAll({
++      populate: true,
++      windowTypes: ["normal"],
++    });
++    const tabsToClose: number[] = [];
++    const windowsToClose: chrome.windows.Window[] = [];
++    for (const w of current) {
++      const windowTabs = w.tabs ?? [];
++      const savedHere = windowTabs.filter((t) => saved.has(t.id!));
++      if (savedHere.length === 0) continue;
++      const others = windowTabs.filter(
++        (t) => !saved.has(t.id!) && t.id !== ownTabId && !isNewTabPage(t),
++      );
++      if (others.length === 0) {
++        windowsToClose.push(w);
++      } else {
++        tabsToClose.push(...savedHere.map((t) => t.id!));
++      }
++    }
++    if (tabsToClose.length > 0) {
++      await chrome.tabs.remove(tabsToClose);
++    }
++    // When popped out, keep this page open: move it to a window that stays,
++    // or into a window of its own.
++    const closing = new Set(windowsToClose.map((w) => w.id));
++    const ownWindow = windowsToClose.find((w) =>
++      w.tabs?.some((t) => t.id === ownTabId),
+     );
+-    if (ids.length > 0) {
+-      await chrome.tabs.remove(ids);
++    if (ownTabId !== undefined && ownWindow) {
++      const stays = current.find((w) => !closing.has(w.id));
++      if (stays) {
++        await chrome.tabs.move(ownTabId, { windowId: stays.id!, index: -1 });
++        await chrome.tabs.update(ownTabId, { active: true });
++      } else {
++        await chrome.windows.create({ tabId: ownTabId });
++      }
++    }
++    // The popup's own window last: closing it ends this page.
++    windowsToClose.sort(
++      (a, b) =>
++        Number(!inTab && a.id === sourceWindowId) -
++        Number(!inTab && b.id === sourceWindowId),
++    );
++    for (const w of windowsToClose) {
++      await chrome.windows.remove(w.id!);
+     }
+   };
+ 
+@@ -568,7 +627,13 @@ export default function MultipleTabsPage() {
+             <ListPicker value={listIds} onChange={setListIds} />
+             <TagPicker value={tagNames} onChange={setTagNames} />
+             <label className="flex items-center justify-between gap-4 text-sm">
+-              Close tabs after saving
++              <span className="flex flex-col gap-0.5">
++                Close tabs after saving
++                <span className="text-xs text-muted-foreground">
++                  A window with every tab saved closes whole, to restore from
++                  history.
++                </span>
++              </span>
+               <Switch
+                 checked={settings.closeTabsAfterBulkSave}
+                 onCheckedChange={(checked) =>

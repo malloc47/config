@@ -22,6 +22,9 @@ Karakeep's browser extension built from the same source as nixpkgs'
   every window under headings; All/None act on the matches.
 - `0006`: shift-click range selection in that tab list (over the tabs shown,
   setting the range to the clicked tab's new state).
+- `0007`: "Close tabs after saving" closes a window whole when all its tabs
+  were saved (blank new-tab pages aside), so Chrome can restore it from
+  history; a popped-out page in it moves to a window that stays (or its own).
 
 Installed by `home/modules/karakeep-extension.nix` to
 `~/.local/share/karakeep-extension`: load it once in `chrome://extensions`
