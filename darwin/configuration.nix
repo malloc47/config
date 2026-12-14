@@ -55,6 +55,14 @@ in
     "flakes"
   ];
 
+  # llm-agents.nix's binary cache, so codex & co. substitute instead of
+  # compiling. Set at the daemon level: flake.nix's nixConfig only applies
+  # when building this flake itself, not lab-config or work-config.
+  nix.settings.extra-substituters = [ "https://cache.numtide.com" ];
+  nix.settings.extra-trusted-public-keys = [
+    "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
+  ];
+
   nixpkgs.config = {
     allowUnfree = true;
     allowBroken = false;
