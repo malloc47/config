@@ -205,9 +205,13 @@ in
     programs.opencode = {
       enable = true;
       package = agentPkgs.opencode;
-      # 26.05: opencode TUI settings (theme/keybinds) moved out of `settings`
-      # into a dedicated tui.json; set the theme under `tui`.
-      tui.theme = lib.mkForce "system";
+      # OpenCode 2 replaced tui.json with cli.json, so the theme lives under
+      # `cli`; clear stylix's `tui` setting, which OpenCode 2 ignores.
+      tui = lib.mkForce { };
+      cli.theme = {
+        name = "system";
+        mode = "system";
+      };
     };
 
     home.packages = [
