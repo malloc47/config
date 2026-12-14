@@ -10,12 +10,9 @@ The home network (aida, aroldo, the attila lab server, Home Assistant and friend
 
 ## Multi-Repo Architecture
 
-This repo (`config`) is one of five repositories:
+This repo (`config`) is one of four repositories:
 
 ```
-          ai-dev (public)
-           │          │
-           v          v
 personal → config ← work-config
 (private)  (public)   (private)
              ^
@@ -36,7 +33,6 @@ work-config and lab-config import:
 - **personal**: Private repo consumed as a `flake = false` input; contains SSH keys and secrets
 - **work-config**: Private repo for work machines; imports config's modules via flake input
 - **lab-config**: Private repo for the home network (aida, aroldo, attila); imports config's modules via flake input, with nixpkgs/home-manager/etc. following config's pins
-- **ai-dev**: Standalone AI development toolkit, consumed by both config and work-config
 
 All cross-repo dependencies use flake inputs — no git submodules between repos.
 
