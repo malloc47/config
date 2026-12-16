@@ -7,6 +7,10 @@
 // another extension says so on the "attention" event channel (majordomo, when it asks for an
 // approval). The bell crosses tmux and mosh, which marks the window and passes it to your terminal.
 //
+// "?" in an empty prompt opens the shortcuts under the prompt, in the footer's place, as in Claude
+// Code; it's put away by "?" again, Esc, Enter, or any other key, and never touches the transcript.
+// (/hotkeys prints the full list there.)
+//
 // The prompt editor takes Claude Code's backslash before Enter as a newline (editor.backslashNewline
 // in the package's config.json), and submits a prompt another extension sends on the
 // "editor-submit" channel as if you'd typed it: pi.events.emit("editor-submit", request) with
@@ -21,12 +25,14 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 
 import { CustomEditor, type ExtensionAPI, type ExtensionContext, type KeybindingsManager, keyText, VERSION } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import { contextGauge, formatTokens, shortCwd, streamedTokens, usageTotals } from "../lib/chrome.ts";
-import { backslashBeforeCursor, configOf as editorConfigOf } from "../lib/editor.ts";
+import { DEFAULTS as DRAFTS_DEFAULTS, configOf as draftsConfigOf } from "../lib/drafts.ts";
+import { backslashBeforeCursor, DEFAULTS as EDITOR_DEFAULTS, configOf as editorConfigOf } from "../lib/editor.ts";
 import { modelDetail, welcomeHeader } from "../lib/header.ts";
 import { PROMPT, PROMPT_WIDTH, withPrompt } from "../lib/prompt.ts";
+import { shortcutRows, shortcutsKey } from "../lib/shortcuts.ts";
 import { pickVerb } from "../lib/verbs.ts";
 
 const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
@@ -65,11 +71,18 @@ class PromptEditor extends CustomEditor {
   }
 
   handleInput(data: string): void {
-    // "?" in an empty prompt lists the shortcuts, as in Claude Code, where the hint line says so.
-    if (data === "?" && this.getText() === "" && !this.isShowingAutocomplete() && this.onSubmit) {
-      this.onSubmit("/hotkeys");
-      return;
+    // "?" in an empty prompt opens the shortcuts under it, as in Claude Code; the next key puts them away.
+    const panel = shortcutsKey(shortcutsOpen, {
+      question: data === "?",
+      escape: matchesKey(data, "escape"),
+      enter: this.keyMap.matches(data, "tui.input.submit"),
+      emptyPrompt: this.getText() === "" && !this.isShowingAutocomplete(),
+    });
+    if (panel.open !== shortcutsOpen) {
+      shortcutsOpen = panel.open;
+      redrawFooter?.();
     }
+    if (panel.consumed) return;
     // A backslash right before the cursor makes Enter a newline, and goes away, as in Claude Code.
     if (backslashNewline && this.keyMap.matches(data, "tui.input.submit") && !this.isShowingAutocomplete() && backslashBeforeCursor(this.getLines(), this.getCursor())) {
       super.handleInput("\x7f");
@@ -91,6 +104,42 @@ class PromptEditor extends CustomEditor {
 /** The prompt editor pi shows now, for prompts other extensions submit. */
 let activeEditor: PromptEditor | undefined;
 let backslashNewline = true;
+/** Whether the shortcuts are open under the prompt, and how the editor, which opens them, has the footer, which draws them, redrawn. */
+let shortcutsOpen = false;
+let redrawFooter: (() => void) | undefined;
+/** The keys the package's other extensions put on the prompt, from its config.json, for the shortcuts. */
+let ownKeys = { ...DRAFTS_DEFAULTS.keys, ...EDITOR_DEFAULTS.keys };
+
+/** "ctrl+o to expand tool output": the key pi has the action on now, or nothing for an action with no key. */
+function shortcut(action: Parameters<typeof keyText>[0], does: string): string | undefined {
+  const key = keyText(action).replace(/\bescape\b/, "esc");
+  return key ? `${key} ${does}` : undefined;
+}
+
+/** The shortcuts' columns: what you type to start something, what to do while working, and the keys. */
+function shortcutColumns(): string[][] {
+  const columns = [
+    ["! for bash command", "!! bash, out of context", "/ for commands", "@ for file paths", "/hotkeys for every key"],
+    [
+      shortcut("app.interrupt", "to interrupt"),
+      shortcut("app.clear", "to clear, twice to exit"),
+      shortcut("app.tools.expand", "to expand tool output"),
+      shortcut("app.thinking.toggle", "to show thinking"),
+      "\\ then enter for a new line",
+      shortcut("app.message.followUp", "to queue a message"),
+    ],
+    [
+      shortcut("app.thinking.cycle", "to cycle thinking"),
+      shortcut("app.model.select", "to switch model"),
+      `${ownKeys.stash} to stash prompt`,
+      `${ownKeys.browse} to browse stashes`,
+      `${ownKeys.history} to search prompts`,
+      `${ownKeys.clear} to clear prompt`,
+      shortcut("app.editor.external", "to edit in $EDITOR"),
+    ],
+  ];
+  return columns.map((items) => items.filter((item): item is string => item !== undefined));
+}
 
 function install(pi: ExtensionAPI, ctx: ExtensionContext): void {
   const home = process.env.HOME;
@@ -113,12 +162,19 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext): void {
   // columns, where it has "auto mode on (shift+tab to cycle)" or the like. What pi has that Claude
   // Code doesn't goes at the right, where Claude Code puts its context notices: the model and how
   // hard it thinks, the session's name (a desk session's footer shows it), context use, and tokens
-  // and cost. Every extension's status goes on a line of its own below, as a desk expects.
+  // and cost. Every extension's status goes on a line of its own below, as a desk expects. With the
+  // shortcuts open (the editor does that), they take the hint line's place, as in Claude Code.
   ctx.ui.setFooter((tui, theme, footerData) => {
-    const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
+    const unsubscribeBranch = footerData.onBranchChange(() => tui.requestRender());
+    redrawFooter = () => tui.requestRender();
+    shortcutsOpen = false;
     let cached: { entries: number; totals: ReturnType<typeof usageTotals> } | undefined;
     return {
-      dispose: unsubscribe,
+      dispose() {
+        unsubscribeBranch();
+        redrawFooter = undefined;
+        shortcutsOpen = false;
+      },
       invalidate() {},
       render(width: number): string[] {
         const entries = ctx.sessionManager.getEntries();
@@ -136,7 +192,9 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext): void {
         const right = theme.fg("muted", `${who} · `) + gaugeText + (stats ? theme.fg("muted", ` · ${stats}`) : "");
 
         // Two columns in at each side, as Claude Code's hint line sits.
-        const lines = [`  ${spread(theme.fg("muted", "? for shortcuts"), right, Math.max(1, width - 4))}`];
+        const lines = shortcutsOpen
+          ? shortcutRows(shortcutColumns(), width).map((row) => truncateToWidth(theme.fg("muted", row), width, "…"))
+          : [`  ${spread(theme.fg("muted", "? for shortcuts"), right, Math.max(1, width - 4))}`];
         const statuses = [...footerData.getExtensionStatuses().entries()]
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([, text]) => text.replace(/\s+/g, " ").trim())
@@ -197,7 +255,10 @@ export default function chrome(pi: ExtensionAPI): void {
   // A throw while loading would stop pi from starting, majordomo's desk included.
   try {
     try {
-      backslashNewline = editorConfigOf(JSON.parse(readFileSync(new URL("../config.json", import.meta.url), "utf8"))).config.backslashNewline;
+      const json: unknown = JSON.parse(readFileSync(new URL("../config.json", import.meta.url), "utf8"));
+      const editor = editorConfigOf(json).config;
+      backslashNewline = editor.backslashNewline;
+      ownKeys = { ...draftsConfigOf(json).config.keys, ...editor.keys };
     } catch {
       // No config: the defaults. extensions/editor-keys.ts reports a bad one.
     }
