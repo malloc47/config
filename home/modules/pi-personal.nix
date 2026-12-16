@@ -1,9 +1,10 @@
-# pi with a Claude Code-like look (../pi): tool rows that collapse to a line under a ⏺ bullet, a
-# status-line footer, the ❯ prompt, the ✻ spinner, and the terminal-ansi theme. The theme names
-# ANSI palette slots instead of colors, so the terminal draws it from whichever solarized palette
-# is active: it follows the light/dark switch even over mosh, which answers none of pi's color
-# queries. Past prompts are shaded with xterm's color 255, the light gray Claude Code puts under
-# them, which no theme's palette changes.
+# pi with a Claude Code-like look (../pi): tool rows that collapse to a line under a ⏺ bullet, its
+# welcome header with the mascot, the hint line under the prompt, the ❯ prompt, the ✻ spinner, and
+# the terminal-ansi theme. The theme names ANSI palette slots instead of colors, so the terminal
+# draws it from whichever solarized palette is active: it follows the light/dark switch even over
+# mosh, which answers none of pi's color queries. Two colors are fixed instead, because the
+# palette has no slot for them: Claude Code's orange (xterm's color 173, for the accent, the
+# mascot, and the spinner) and the light gray it puts under past prompts (color 255).
 #
 # Drafts work as in Claude Code: ctrl+s stashes the editor's text and brings it back, on a stack
 # that alt+s (or /drafts) browses (programs.pi-personal.drafts). The prompt takes Claude Code's
@@ -314,6 +315,9 @@ in
         quietStartup = "header";
         # Thinking collapses to "✻ Thinking…"; ctrl+t shows it.
         hideThinkingBlock = true;
+        # After an update, a short summary of what changed, as Claude Code's "Updated: …" line is,
+        # not the release notes in full.
+        collapseChangelog = true;
       };
       description = "Display settings merged into ~/.pi/agent/settings.json; other keys there are left alone.";
     };

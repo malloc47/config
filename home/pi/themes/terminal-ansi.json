@@ -9,12 +9,13 @@
 		"violet": 5,
 		"cyan": 6,
 		"gray": 8,
-		"highlight": 255
+		"highlight": 255,
+		"claude": 173
 	},
 	"colors": {
-		"accent": "yellow",
+		"accent": "claude",
 		"border": "gray",
-		"borderAccent": "yellow",
+		"borderAccent": "claude",
 		"borderMuted": "gray",
 		"success": "green",
 		"error": "red",
@@ -61,12 +62,12 @@
 		"syntaxOperator": "",
 		"syntaxPunctuation": "gray",
 		"thinkingOff": "gray",
-		"thinkingMinimal": "cyan",
-		"thinkingLow": "blue",
-		"thinkingMedium": "violet",
-		"thinkingHigh": "yellow",
-		"thinkingXhigh": "red",
-		"thinkingMax": "red",
+		"thinkingMinimal": "gray",
+		"thinkingLow": "gray",
+		"thinkingMedium": "gray",
+		"thinkingHigh": "gray",
+		"thinkingXhigh": "gray",
+		"thinkingMax": "gray",
 		"bashMode": "green"
 	}
 }

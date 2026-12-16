@@ -1,6 +1,7 @@
-// Claude Code-style chrome: a compact welcome header, a status-line footer, the "❯ " prompt, the ✻
-// spinner with the run's elapsed time and the tokens it has produced, "✻ Thinking…" for collapsed
-// thinking, and a terminal title that says when pi is working ("✳ name · working").
+// Claude Code-style chrome: its welcome header (the mascot, the model, the directory), the hint line
+// under the prompt ("? for shortcuts", with the model and context use at the right), the "❯ " prompt,
+// the ✻ spinner with the run's elapsed time and the tokens it has produced, "✻ Thinking…" for
+// collapsed thinking, and a terminal title that says when pi is working ("✳ name · working").
 //
 // It rings the terminal's bell when something needs you: a run that took a while has finished, or
 // another extension says so on the "attention" event channel (majordomo, when it asks for an
@@ -24,7 +25,9 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import { contextGauge, formatTokens, shortCwd, streamedTokens, usageTotals } from "../lib/chrome.ts";
 import { backslashBeforeCursor, configOf as editorConfigOf } from "../lib/editor.ts";
+import { modelDetail, welcomeHeader } from "../lib/header.ts";
 import { PROMPT, PROMPT_WIDTH, withPrompt } from "../lib/prompt.ts";
+import { pickVerb } from "../lib/verbs.ts";
 
 const SPINNER = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 /** A run at least this long rings the bell when it finishes: long enough that you've looked away. */
@@ -34,7 +37,8 @@ const LONG_RUN_MS = 15_000;
 function bell(): void {
   process.stdout.write("\x07");
 }
-const VERBS = ["Thinking", "Pondering", "Working", "Considering", "Mulling", "Puzzling", "Brewing", "Musing"];
+/** The spinner's word before a run has picked one. */
+const FIRST_VERB = "Thinking";
 
 /** Left and right text on one line, the right truncated first. */
 function spread(left: string, right: string, width: number): string {
@@ -46,9 +50,10 @@ function spread(left: string, right: string, width: number): string {
 }
 
 /**
- * pi's editor with the "❯ " prompt, drawn in left padding it keeps for it, in the editor's border
- * color. It embeds the working status in its border as pi's own editor does; pi carries the text,
- * callbacks, padding, and autocomplete over to it.
+ * pi's editor with the "❯ " prompt, drawn in left padding it keeps for it, in the terminal's own
+ * text color as Claude Code does (the border, which pi tints by thinking level, is the theme's). It
+ * embeds the working status in its border as pi's own editor does; pi carries the text, callbacks,
+ * padding, and autocomplete over to it.
  */
 class PromptEditor extends CustomEditor {
   private readonly keyMap: KeybindingsManager;
@@ -60,6 +65,11 @@ class PromptEditor extends CustomEditor {
   }
 
   handleInput(data: string): void {
+    // "?" in an empty prompt lists the shortcuts, as in Claude Code, where the hint line says so.
+    if (data === "?" && this.getText() === "" && !this.isShowingAutocomplete() && this.onSubmit) {
+      this.onSubmit("/hotkeys");
+      return;
+    }
     // A backslash right before the cursor makes Enter a newline, and goes away, as in Claude Code.
     if (backslashNewline && this.keyMap.matches(data, "tui.input.submit") && !this.isShowingAutocomplete() && backslashBeforeCursor(this.getLines(), this.getCursor())) {
       super.handleInput("\x7f");
@@ -74,7 +84,7 @@ class PromptEditor extends CustomEditor {
   }
 
   render(width: number): string[] {
-    return withPrompt(super.render(width), `${this.borderColor(PROMPT)} `);
+    return withPrompt(super.render(width), `${PROMPT} `);
   }
 }
 
@@ -87,24 +97,23 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext): void {
 
   ctx.ui.setHeader((_tui, theme) => ({
     render(width: number): string[] {
-      const title = `${theme.fg("accent", "✻")} ${theme.bold("pi")} ${theme.fg("muted", VERSION)}`;
-      const cwd = theme.fg("muted", shortCwd(ctx.cwd, home));
-      const help = theme.fg("muted", "/hotkeys for shortcuts · /settings to configure · ctrl+o expands tool output");
-      const inner = Math.max(visibleWidth(title), visibleWidth(cwd), visibleWidth(help));
-      if (inner + 4 > width) return [title, cwd].map((line) => truncateToWidth(line, width, "…"));
-      const row = (line: string) => `${theme.fg("borderAccent", "│")} ${line}${" ".repeat(inner - visibleWidth(line))} ${theme.fg("borderAccent", "│")}`;
-      return [
-        theme.fg("borderAccent", `╭${"─".repeat(inner + 2)}╮`),
-        row(title),
-        row(""),
-        row(help),
-        row(cwd),
-        theme.fg("borderAccent", `╰${"─".repeat(inner + 2)}╯`),
-      ];
+      const model = ctx.model;
+      const thinking = model?.reasoning ? pi.getThinkingLevel() : undefined;
+      const lines = welcomeHeader(
+        { accent: (text) => theme.fg("accent", text), bold: (text) => theme.bold(text), muted: (text) => theme.fg("muted", text) },
+        { name: "pi", version: VERSION.startsWith("v") ? VERSION : `v${VERSION}`, detail: modelDetail(model?.name || model?.id || "no model", thinking), cwd: shortCwd(ctx.cwd, home) },
+        width,
+      );
+      return lines.map((line) => truncateToWidth(line, width, "…"));
     },
     invalidate() {},
   }));
 
+  // Claude Code's hint line under the prompt: a dim "? for shortcuts" at the left, indented two
+  // columns, where it has "auto mode on (shift+tab to cycle)" or the like. What pi has that Claude
+  // Code doesn't goes at the right, where Claude Code puts its context notices: the model and how
+  // hard it thinks, the session's name (a desk session's footer shows it), context use, and tokens
+  // and cost. Every extension's status goes on a line of its own below, as a desk expects.
   ctx.ui.setFooter((tui, theme, footerData) => {
     const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
     let cached: { entries: number; totals: ReturnType<typeof usageTotals> } | undefined;
@@ -118,23 +127,21 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext): void {
 
         const model = ctx.model;
         const thinking = model?.reasoning ? pi.getThinkingLevel() : undefined;
-        const modelPart = theme.fg("accent", model?.id ?? "no model") + (thinking ? theme.fg("muted", ` · ${thinking === "off" ? "thinking off" : thinking}`) : "");
-        const branch = footerData.getGitBranch();
-        const name = pi.getSessionName();
-        const place = theme.fg("muted", shortCwd(ctx.sessionManager.getCwd(), home)) + (branch ? ` ${theme.fg("customMessageLabel", branch)}` : "") + (name ? theme.fg("muted", ` · ${name}`) : "");
+        const who = [model?.id ?? "no model", thinking === "off" ? "thinking off" : thinking, pi.getSessionName()].filter(Boolean).join(" · ");
 
         const usage = ctx.getContextUsage();
         const gauge = contextGauge(usage?.percent ?? undefined);
         const gaugeText = theme.fg(gauge.tone === "ok" ? "muted" : gauge.tone, `${gauge.bar} ${gauge.label}`);
         const stats = [input || output ? `↑${formatTokens(input)} ↓${formatTokens(output)}` : "", cost ? `$${cost.toFixed(2)}` : ""].filter(Boolean).join(" ");
-        const right = gaugeText + (stats ? theme.fg("muted", ` · ${stats}`) : "");
+        const right = theme.fg("muted", `${who} · `) + gaugeText + (stats ? theme.fg("muted", ` · ${stats}`) : "");
 
-        const lines = [spread(`${modelPart}${theme.fg("muted", " · ")}${place}`, right, width)];
+        // Two columns in at each side, as Claude Code's hint line sits.
+        const lines = [`  ${spread(theme.fg("muted", "? for shortcuts"), right, Math.max(1, width - 4))}`];
         const statuses = [...footerData.getExtensionStatuses().entries()]
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([, text]) => text.replace(/\s+/g, " ").trim())
           .filter(Boolean);
-        if (statuses.length > 0) lines.push(truncateToWidth(statuses.join(theme.fg("muted", " · ")), width, "…"));
+        if (statuses.length > 0) lines.push(truncateToWidth(`  ${statuses.join(theme.fg("muted", " · "))}`, width, "…"));
         return lines;
       },
     };
@@ -166,7 +173,7 @@ function idleTitle(ctx: ExtensionContext): void {
 
 export default function chrome(pi: ExtensionAPI): void {
   let label: string | undefined;
-  let verb = VERBS[0];
+  let verb = FIRST_VERB;
   let started = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let current: ExtensionContext | undefined;
@@ -226,7 +233,7 @@ export default function chrome(pi: ExtensionAPI): void {
     pi.on("agent_start", (_event, ctx) => {
       if (ctx.mode !== "tui") return;
       current = ctx;
-      verb = VERBS[Math.floor(Math.random() * VERBS.length)];
+      verb = pickVerb();
       started = Date.now();
       finished = 0;
       streaming = 0;
